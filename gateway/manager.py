@@ -6,7 +6,9 @@ import copy
 import hashlib
 import os
 import re
-from contextlib import AsyncExitStack, suppress
+from collections import Counter
+from contextlib import AsyncExitStack, contextmanager, suppress
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -125,8 +127,23 @@ def _verify_program(config):
                 raise ValueError("executable changed")
 
 
+_sessions = ContextVar("sessions", default=None)
+
+
+@contextmanager
+def track_sessions():
+    """Count initialized sessions in this agent's task tree, including jobs."""
+    sessions = Counter()
+    token = _sessions.set(sessions)
+    try:
+        yield sessions
+    finally:
+        _sessions.reset(token)
+
+
 class _Upstream:
-    def __init__(self, config):
+    def __init__(self, alias, config):
+        self.alias = alias
         self.config = config
         self.owner = None
         self.lock = asyncio.Lock()
@@ -134,6 +151,7 @@ class _Upstream:
         self.closing = False
 
     async def _run(self, ready):
+        sessions = None
         try:
             async with AsyncExitStack() as stack:
                 async with asyncio.timeout(15):
@@ -166,6 +184,9 @@ class _Upstream:
                     session.closed = self.stop
                     await stack.enter_async_context(session)
                     info = await session.initialize()
+                    sessions = _sessions.get()
+                    if sessions is not None:
+                        sessions[self.alias] += 1
                     ready.set_result((session, info.capabilities))
                 await self.stop.wait()
         except Exception:
@@ -173,6 +194,10 @@ class _Upstream:
             pass
         finally:
             self.stop.set()
+            if sessions is not None:
+                sessions[self.alias] -= 1
+                if not sessions[self.alias]:
+                    del sessions[self.alias]
             if not ready.done():
                 ready.set_result(None)
 
@@ -221,7 +246,7 @@ class Manager:
         self.servers = {}
         for alias, config in copy.deepcopy(servers).items():
             _validate(alias, config)
-            self.servers[alias] = _Upstream(config)
+            self.servers[alias] = _Upstream(alias, config)
         self.approve = approve
         self.limit = asyncio.Semaphore(8)
 

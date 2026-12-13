@@ -13,3 +13,13 @@ config.json
 .codex/
 wheels/
 *.whl
+
+.gateway-runtime/
+wheelhouse/
+wheelhouse*.zip
+sessions.json
+oauth.bin
+oauth-devices.json
+registration.json
+deployment.json
+previous-oauth.bin

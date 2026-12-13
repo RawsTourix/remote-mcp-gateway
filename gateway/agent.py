@@ -145,7 +145,7 @@ async def serve(ws, servers, approve, operations=None):
             ):
                 break
             if operations and operations.names:
-                if owner is None:
+                if owner is None or (method == "initialize" and manager is None):
                     owner = frame.get("owner")
                     await operations.bind(owner)
                 elif frame.get("owner") != owner:

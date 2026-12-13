@@ -1,0 +1,310 @@
+"""Create a separate workers.dev relay. No update or deletion commands."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+import httpx
+
+from . import cli, connect, secrets as vault
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "tools" / "wrangler"
+NAME = r"gateway-[0-9a-f]{24}"
+ACCOUNT = r"[0-9a-f]{32}"
+LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+
+
+class Failure(Exception):
+    """Only fixed, locally authored messages may be displayed."""
+
+
+def run(args, cwd, *, data=b"", profile=None):
+    # No inherited API endpoint overrides, JS injection, proxy credentials,
+    # CF account selection, debug logging or exported deployment secrets.
+    allowed = {"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "WINDIR", "COMSPEC",
+               "APPDATA", "LOCALAPPDATA", "TMP", "TEMP", "TMPDIR", "PATHEXT",
+               "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
+               "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "LANG"}
+    if "ci" in args:
+        # Only npm tarballs, all checked against the release lock.
+        allowed.update({"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"})
+    env = {k: v for k, v in os.environ.items() if k.upper() in allowed}
+    env.update(WRANGLER_WRITE_LOGS="false", WRANGLER_SEND_METRICS="false",
+               WRANGLER_HIDE_BANNER="true", NO_COLOR="1")
+    if profile:
+        env.update(HOME=str(profile), USERPROFILE=str(profile), XDG_CONFIG_HOME=str(profile),
+                   CLOUDFLARE_AUTH_USE_KEYRING="true" if os.name == "nt" else "false")
+    result = subprocess.run(args, input=data, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, cwd=cwd, env=env, timeout=240)
+    if result.returncode:
+        raise Failure("Deployment tool failed. Check Node/npm, registry access and Cloudflare login.")
+    return result.stdout.strip()
+
+
+def wrangler(folder, credentials):
+    node = shutil.which("node")
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    hint = "Install Node.js 24 LTS with npm and reopen the terminal."
+    if not node or not npm:
+        raise Failure(hint)
+    version = run([node, "--version"], folder)
+    if not re.fullmatch(rb"v\d+\.\d+\.\d+", version) or tuple(
+            map(int, version[1:].split(b"."))) < (22, 19, 0):
+        raise Failure(hint)
+
+    # Reconstruct from verified tarballs each time. npm can reuse its content
+    # cache, but a previous command's executable tree is never trusted.
+    for file in ("package.json", "package-lock.json"):
+        shutil.copyfile(TOOLS / file, folder / file)
+    expected = json.loads((folder / "package.json").read_bytes())["dependencies"]["wrangler"]
+    print("Checking isolated Wrangler", expected, flush=True)
+    run([npm, "ci", "--ignore-scripts", "--no-fund", "--no-audit", "--prefer-offline",
+         "--include=optional", "--registry=https://registry.npmjs.org/",
+         "--userconfig=" + os.devnull], folder)
+    entry = folder / "node_modules/wrangler/wrangler-dist/cli.js"
+
+    # Keep the user's normal Wrangler login and any legacy profiles separate.
+    profile = folder / "profile"
+    profile.mkdir(mode=0o700)
+    private = profile / ".wrangler"
+    private.mkdir(exist_ok=True, mode=0o700)
+    vault.check(private, directory=True)
+    if os.name == "nt":
+        # Stage Wrangler's optional native Credential Manager backend from
+        # the same lock. Never let Wrangler download this at login.
+        bindings = private / "native" / "keyring" / "node_modules" / "@napi-rs"
+        shutil.copytree(folder / "node_modules" / "@napi-rs", bindings)
+        run([node, "-e", "require('./keyring')"], bindings, profile=profile)
+
+    # Only persist the pinned CLI's credential file. Browser login uses
+    # Windows Credential Manager encryption, or mode 0600 in a private POSIX
+    # directory. Preserve refresh-token rotation across commands.
+    session = private / "config" / ("default.enc" if os.name == "nt" else "default.toml")
+    saved = credentials / "cloudflare.bin"
+    if saved.exists():
+        session.parent.mkdir(mode=0o700)
+        vault.create(session, vault.load(saved))
+
+    def invoke(*args, data=b""):
+        try:
+            return run([node, "--no-warnings", str(entry), *args], folder, data=data, profile=profile)
+        finally:
+            if session.exists():
+                temporary = credentials / (secrets.token_hex(16) + ".bin")
+                vault.store(temporary, session.read_bytes())
+                temporary.replace(saved)
+
+    if invoke("--version") != expected.encode():
+        raise Failure("Unexpected Wrangler version.")
+    return invoke
+
+
+def build(folder, invoke, account, name):
+    if not re.fullmatch(NAME, name) or not re.fullmatch(ACCOUNT, account):
+        raise Failure("Invalid Worker name or account.")
+    source = ROOT / "relay"
+    config = (source / "wrangler.toml").read_text(encoding="utf-8")
+    config = re.sub(r'^name = "[^"]+"\n', "", config, count=1)
+    config = f'name = "{name}"\naccount_id = "{account}"\n' + config
+    (folder / "wrangler.toml").write_bytes(config.encode())
+    digest = hashlib.sha256(config.encode())
+    for file in sorted(source.glob("*.mjs")):
+        if file.name.endswith(".test.mjs") or file.name == "local.mjs":
+            continue
+        data = file.read_bytes()
+        (folder / file.name).write_bytes(data)
+        digest.update(file.name.encode() + b"\0" + hashlib.sha256(data).digest())
+    invoke("deploy", "--dry-run")
+    return digest.hexdigest()
+
+
+def cloud(invoke, requested, name):
+    try:
+        identity = json.loads(invoke("whoami", "--json"))
+        accounts = {a["id"]: a["name"] for a in identity["accounts"]}
+        if identity.get("loggedIn") is not True or not accounts:
+            raise Failure()
+        auth = json.loads(invoke("auth", "token", "--json"))
+        if auth["type"] != "oauth" or not auth["token"]:
+            raise Failure()
+    except (Failure, ValueError, KeyError):
+        raise Failure("Cloudflare login required. Run deploy login first.") from None
+    if requested is None and len(accounts) == 1:
+        requested = next(iter(accounts))
+    if requested not in accounts or not re.fullmatch(ACCOUNT, requested):
+        for key, label in accounts.items():
+            print(ascii(label), ascii(key))
+        raise Failure("Select one listed account using --account ID during prepare.")
+    print("Cloudflare account", ascii(accounts[requested]), requested)
+    base = f"https://api.cloudflare.com/client/v4/accounts/{requested}/workers"
+
+    def api(path, **kwargs):
+        response = httpx.request("POST" if kwargs else "GET", base + path,
+                                 headers={"Authorization": "Bearer " + auth["token"]},
+                                 follow_redirects=False, timeout=20, trust_env=False, **kwargs)
+        if not response.is_success or response.json().get("success") is not True:
+            raise Failure("Cloudflare refused the request. Check workers.dev, permissions and name.")
+        return response.json()["result"]
+
+    subdomain = api("/subdomain")["subdomain"]
+    if not re.fullmatch(LABEL, subdomain) or not re.fullmatch(NAME, name):
+        raise Failure("Check your workers.dev subdomain in the dashboard.")
+    origin = f"https://{name}.{subdomain}.workers.dev"
+
+    def reserve():
+        # Create-only API. A name collision or ambiguous response is terminal.
+        created = api("/workers", json={"name": name})
+        if created.get("name") != name or not created.get("id"):
+            raise Failure("Could not confirm Worker creation.")
+
+    return requested, origin, reserve
+
+
+def prepare(home, args, folder, invoke):
+    if home.exists() and any(home.iterdir()):
+        raise Failure("Use a new empty --home directory. Existing installations are preserved.")
+    name = "gateway-" + secrets.token_hex(12)
+    account, origin, _ = cloud(invoke, args.account, name)
+    cli.validate(origin, args.device)
+    build_hash = build(folder, invoke, account, name)
+    print(f"Proposed MCP URL {origin}/v1/{args.device}/mcp")
+    callback = args.callback or input("Paste the exact callback URL shown by ChatGPT: ").strip()
+    connect.validate_callback(callback)
+    home.mkdir(mode=0o700, exist_ok=True)
+    vault.check(home, directory=True)
+    with cli.lease(home) as acquired:
+        if not acquired:
+            raise Failure("Home is busy.")
+        cli.initialize(home, origin, args.device, demo=True)
+        cli.pair(home, cli.read_config(home), bearer=False)
+        rows = connect.register(home, callback)
+        data = json.dumps(rows, separators=(",", ":")).encode()
+        vault.create(home / "registration.json", data)
+        (home / "registration.json").replace(home / "devices.json")
+        plan = dict(name=name, account=account, build=build_hash,
+                    registration=hashlib.sha256(data).hexdigest())
+        vault.create(home / "deployment.json", json.dumps(plan).encode())
+    print("Prepared locally. Review the account and URL before deploy apply.")
+
+
+def verify(config):
+    origin = config["origin"]
+    path = "/v1/" + config["device"] + "/mcp"
+    if not re.fullmatch(rf"https://{NAME}\.{LABEL}\.workers\.dev", origin):
+        raise Failure("Verification requires a gateway deployment URL.")
+    for attempt in range(6):
+        if attempt:
+            time.sleep(3)
+        try:
+            with httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client:
+                def metadata(route):
+                    result = client.get(origin + "/.well-known/oauth-" + route)
+                    result.raise_for_status()
+                    return result.json()
+
+                resource = metadata("protected-resource" + path)
+                server = metadata("authorization-server")
+                if (resource.get("resource") == origin + path and
+                        resource.get("authorization_servers") == [origin] and
+                        server.get("issuer") == origin and
+                        server.get("authorization_endpoint") == origin + "/authorize" and
+                        server.get("token_endpoint") == origin + "/token" and
+                        "S256" in server.get("code_challenge_methods_supported", [])):
+                    print("Published metadata verified.", origin + path)
+                    return
+        except (httpx.HTTPError, ValueError):
+            pass
+    raise Failure("Cannot verify published metadata. Check Cloudflare, then use deploy verify.")
+
+
+def apply(home, folder, invoke):
+    vault.check(home, directory=True)
+    with cli.lease(home) as acquired:
+        if not acquired:
+            raise Failure("Stop the agent before deploying.")
+        for file in ("deployment.json", "devices.json"):
+            vault.check(home / file)
+        plan = json.loads((home / "deployment.json").read_bytes())
+        config = cli.read_config(home)
+        token = cli.credential(home, config)
+        data = (home / "devices.json").read_bytes()
+        rows = json.loads(data)
+        name = plan["name"]
+        binding = [config["origin"], config["device"], connect.digest(token)]
+        oauth = connect.registration(home, binding)
+        if rows != connect.register(home, oauth["callback"]):
+            raise Failure("Registration mismatch.")
+        account, origin, reserve = cloud(invoke, plan["account"], name)
+        if (account != plan["account"] or origin != config["origin"] or
+                set(rows) != {config["device"]} or
+                plan["registration"] != hashlib.sha256(data).hexdigest() or
+                plan["build"] != build(folder, invoke, account, name)):
+            raise Failure("Plan changed. Prepare again in a new directory.")
+        print("Create a public Worker and Durable Objects at", origin)
+        if not (sys.stdin.isatty() and sys.stdout.isatty()) or input("Type CREATE to publish: ") != "CREATE":
+            raise Failure("Cancelled before deployment.")
+        print("Beginning deployment. Check the dashboard if interrupted.", flush=True)
+        reserve()
+        invoke("deploy")
+        invoke("secret", "bulk", data=json.dumps({"DEVICES": data.decode()}).encode())
+    verify(config)
+    print("Start the agent and run connect show in a private terminal.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(required=True, dest="action")
+    commands.add_parser("login")
+    commands.add_parser("check")
+    for action in ("prepare", "apply", "verify"):
+        command = commands.add_parser(action)
+        command.add_argument("--home", type=Path, default=Path.home() / ".remote-mcp-gateway")
+        if action == "prepare":
+            command.add_argument("--account")
+            command.add_argument("--device", required=True)
+            command.add_argument("--callback")
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "verify":
+            vault.check(args.home, directory=True)
+            verify(cli.read_config(args.home))
+            return 0
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            profile = folder if args.action == "check" else Path.home() / ".remote-mcp-cloudflare"
+            profile.mkdir(mode=0o700, exist_ok=True)
+            vault.check(profile, directory=True)
+            invoke = wrangler(folder, profile)
+            if args.action == "check":
+                build(folder, invoke, "0" * 32, "gateway-" + "0" * 24)
+                print("Local Worker build passed.")
+            elif args.action == "login":
+                print("Complete Wrangler login in your browser.", flush=True)
+                invoke("login", "--scopes", "account:read", "user:read", "workers_scripts:write")
+                print("Wrangler login completed.")
+            elif args.action == "prepare":
+                prepare(args.home, args, folder, invoke)
+            else:
+                apply(args.home, folder, invoke)
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except Failure as error:
+        print(str(error), file=sys.stderr)
+    except Exception as error:
+        print("Setup failed.", type(error).__name__, "See docs/deploy.md.", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

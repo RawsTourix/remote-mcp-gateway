@@ -1,3 +1,5 @@
+import {profile, serveIssuer, checkAccess} from "./issuer.mjs";
+export {Authorization} from "./issuer.mjs";
 import {settings, metadata, authorizeClient} from "./oauth.mjs";
 const bytes = new TextEncoder();
 const MAX = 1024 * 1024;
@@ -13,8 +15,13 @@ function credentials(env, device) {
     if (!object(rows) || !Object.hasOwn(rows, device)) return;
     const hashes = new Set();
     for (const row of Object.values(rows)) {
-      if (!object(row) || Object.hasOwn(row, "oauth") === Object.hasOwn(row, "client")) return;
-      if (Object.hasOwn(row, "oauth")) {
+      if (!object(row) || ["oauth","client","builtin"].filter(k=>Object.hasOwn(row,k)).length !== 1) return;
+      if (Object.hasOwn(row, "builtin")) {
+        row.oauth = profile(env);
+        if (hashes.has(row.oauth.secretHash)) return;
+        hashes.add(row.oauth.secretHash);
+        row.client = "builtin:" + JSON.stringify(row.oauth);
+      } else if (Object.hasOwn(row, "oauth")) {
         row.oauth = settings(env, row.oauth);
         // Private binding input only. Hash before crossing any boundary.
         row.client = "oauth:" + JSON.stringify(row.oauth);
@@ -45,11 +52,20 @@ async function authorize(req, env, internal = false) {
   const agent = path === "agent";
   const row = credentials(env, device);
   const token = /^Bearer ([\w-]{32,128})$/i.exec(req.headers.get("Authorization") || "");
+  let grant;
   const hash = token && await digest(token[1]);
   if (!agent && row?.oauth) {
     if (internal) {
       if (req.headers.has("Authorization") || req.headers.get(internalHeader) !== await binding(device, row))
         return empty(403);
+      if (row.builtin) {
+        grant=req.headers.get("X-Gateway-Grant");
+        if (!grant || !/^[a-f0-9]{64}$/.test(grant)) return empty(403);
+      }
+    } else if (row.builtin) {
+      if (url.origin !== row.oauth.origin) return empty(403);
+      grant = await checkAccess(env, row.oauth, token?.[1]);
+      if (grant instanceof Response) return grant;
     } else {
       const deny = await authorizeClient(req, row.oauth, row.hashes.has(hash));
       if (deny) return deny;
@@ -65,11 +81,13 @@ async function authorize(req, env, internal = false) {
     return empty(426);
   if (!agent && !["POST", "DELETE"].includes(req.method))
     return empty(405, {Allow: "POST, DELETE"});
-  return {device, agent, row};
+  return {device, agent, row, grant};
 }
 
 export default {
   async fetch(req, env) {
+    const issuer = await serveIssuer(req, env, credentials);
+    if (issuer) return issuer;
     const publicInfo = metadata(req, env, credentials);
     if (publicInfo) return publicInfo;
     if (req.headers.has(internalHeader)) return empty(403);
@@ -81,6 +99,7 @@ export default {
       const headers = new Headers();
       for (const name of ["Content-Type", "Mcp-Session-Id", "Mcp-Protocol-Version"])
         if (req.headers.has(name)) headers.set(name, req.headers.get(name));
+      if (auth.grant) headers.set("X-Gateway-Grant",auth.grant);
       headers.set(internalHeader, await binding(auth.device, auth.row));
       req = new Request(req, {headers});
     }
@@ -200,7 +219,7 @@ export class Device {
       this.detach(socket);
       return empty(503);
     }
-    if (this.session && Date.now() >= this.expires) this.reset();
+    if (this.session && (Date.now() >= this.expires || this.session.grant !== auth.grant)) this.reset();
     const sid = req.headers.get("Mcp-Session-Id");
     if (sid !== null && sid !== this.session?.id) return empty(404);
     if (req.method === "DELETE") {
@@ -252,9 +271,9 @@ export class Device {
       if (this.session?.ids.size >= 16384) return empty(429);
       rpc.id = id;
     }
-    const wire = this.encode(id, rpc);
+    const wire = this.encode(id, rpc, auth.grant);
     if (!wire) return empty(413);
-    if (init) this.session = {id: crypto.randomUUID(), ids: new Map(), initialSeq: this.seq};
+    if (init) this.session = {grant: auth.grant, id: crypto.randomUUID(), ids: new Map(), initialSeq: this.seq};
     clearTimeout(this.timer);
     this.expires = Date.now() + this.idle;
     this.timer = setTimeout(() => this.reset(), this.idle);
@@ -345,9 +364,9 @@ export class Device {
     call.resolve(response);
   }
 
-  encode(id, rpc) {
+  encode(id, rpc, grant) {
     try {
-      const wire = JSON.stringify({id, seq: this.seq + 1, owner: this.owner, rpc});
+      const wire = JSON.stringify({id, seq: this.seq + 1, owner: grant || this.session?.grant || this.lastGrant || this.owner, rpc});
       if (bytes.encode(wire).length <= MAX) return wire;
     } catch { /* oversized or too deeply nested */ }
   }
@@ -373,6 +392,7 @@ export class Device {
   reset() {
     clearTimeout(this.timer);
     for (const id of this.pending.keys()) this.finish(id, empty(503));
+    this.lastGrant = this.session?.grant;
     this.session = undefined;
     if (this.socket) this.control("gateway/reset");
   }

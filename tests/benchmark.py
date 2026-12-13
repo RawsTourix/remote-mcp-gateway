@@ -10,10 +10,14 @@ from .test_e2e import System
 
 async def main():
     system = System()
+    system.builtin = "--oauth" in sys.argv
     async with AsyncExitStack() as cleanup:
         system.addCleanup = cleanup.callback
         system.addAsyncCleanup = cleanup.push_async_callback
         await system.asyncSetUp()
+        if system.builtin:
+            from .issuer_client import authorize
+            await authorize(system)
         await system.start()
         await system.handshake()
         await system.echo(1)

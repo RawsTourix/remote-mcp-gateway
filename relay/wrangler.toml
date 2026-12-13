@@ -14,3 +14,11 @@ class_name = "Device"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Device"]
+
+[[durable_objects.bindings]]
+name = "AUTH_DO"
+class_name = "Authorization"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Authorization"]

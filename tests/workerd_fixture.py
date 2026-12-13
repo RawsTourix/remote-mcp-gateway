@@ -19,11 +19,14 @@ const config :Workerd.Config = (
   globalOutbound = "issuer",
   modules = [
              (name = "worker.mjs", esModule = embed "worker.mjs"),
+             (name = "issuer.mjs", esModule = embed "issuer.mjs"),
              (name = "oauth.mjs", esModule = embed "oauth.mjs")],
   bindings = [(name = "OAUTH", text = embed "oauth.json"),
               (name = "DEVICES", text = embed "devices.json"),
+              (name = "AUTH_DO", durableObjectNamespace = (className = "Authorization")),
               (name = "DEVICES_DO", durableObjectNamespace = (className = "Device"))],
-  durableObjectNamespaces = [(className = "Device", uniqueKey = "test-only", enableSql = true)],
+  durableObjectNamespaces = [(className = "Authorization", uniqueKey = "auth-only", enableSql = true),
+                             (className = "Device", uniqueKey = "test-only", enableSql = true)],
   durableObjectStorage = (inMemory = void)
  )), (name = "issuer", worker = (
   compatibilityDate = "2026-10-01",
@@ -88,6 +91,9 @@ def launch(directory):
                 + ' console.error("test constructor", ctx.getWebSockets().length);',
             )
         )
+    (directory / "issuer.mjs").write_bytes(
+        (Path(__file__).resolve().parents[1] / "relay/issuer.mjs").read_bytes()
+    )
     (directory / "oauth.mjs").write_bytes(
         (Path(__file__).resolve().parents[1] / "relay/oauth.mjs").read_bytes()
     )
@@ -106,7 +112,7 @@ def launch(directory):
         )
     )
     (directory / "token").write_text(os.getenv("GATEWAY_MOCK_OAUTH", ""))
-    (directory / "devices.json").write_text(os.environ["DEVICES"])
+    (directory / "devices.json").write_text(os.environ["DEVICES"].replace(":PORT/", f":{port}/").replace(':PORT"', f':{port}"'))
     identity(directory)
     (directory / "config.capnp").write_text(CONFIG.replace("PORT", str(port)))
     print(port, flush=True)
