@@ -167,3 +167,94 @@ test("lifecycle and numeric safety on both sides of the relay", async t => {
   assert.equal((await p).status, 503);
   assert.ok(ws.closed);
 });
+
+// Force object reconstruction with the same WebSocket attachment. No original
+// Device fields are copied. This is deterministic even on a warm local runtime.
+function hibernation(t) {
+  const owner = hash(JSON.stringify(["agent-v1", "abc", row.agent, row.client]));
+  const sent = [];
+  function channel(saved) {
+    return {
+      close() { this.closed = true; },
+      serializeAttachment(value) { saved = structuredClone(value); },
+      deserializeAttachment() { return structuredClone(saved); },
+      send(str) { sent.push(JSON.parse(str)); },
+    };
+  }
+  async function wake(sockets, rows = {abc: row}, name = "abc") {
+    let ready;
+    const ctx = {
+      id: {equals(id) { return id === name; }},
+      getWebSockets: () => sockets,
+      blockConcurrencyWhile: fn => ready = fn()
+    };
+    const env = {DEVICES_DO: {idFromName: x => x}, DEVICES: JSON.stringify(rows)};
+    const obj = new Device(ctx, env);
+    await ready;
+    t.after(() => obj.detach(obj.socket));
+    return obj;
+  }
+  const request = (obj, rpc, sid, method = "POST") => obj.fetch(new Request("https://test.invalid/v1/abc/mcp", {
+    method, body: JSON.stringify(rpc), headers: {
+      Authorization: "Bearer " + client, "Content-Type": "application/json",
+      ...(sid && {"Mcp-Session-Id": sid}),
+    }
+  }));
+  return {wake, request, owner, sent, channel};
+}
+
+test("idle reconstruction keeps sequence and owner but never restores an MCP session", async t => {
+  const {wake, request, owner, sent, channel} = hibernation(t);
+  const socket = channel();
+  const obj = await wake([]);
+  obj.attach(socket, {device: "abc", row, owner});
+  const p = request(obj, init);
+  for (let i = 0; i < 200 && !sent.length; i++) await new Promise(resolve => setTimeout(resolve, 1));
+  assert.equal(socket.deserializeAttachment().active, true);
+  const stale = sent[0].id;
+  const reply = id => JSON.stringify({id, rpc: {id, jsonrpc: "2.0", result: {protocolVersion: version}}});
+  obj.webSocketMessage(socket, reply(stale));
+  const sid = (await p).headers.get("Mcp-Session-Id");
+  assert.equal((await request(obj, undefined, sid, "DELETE")).status, 204);
+  assert.deepEqual(socket.deserializeAttachment(), {v: 1, device: "abc", owner, active: false, seq: 2});
+  const resumed = await wake([socket]);
+  assert.equal((await request(resumed, ping(2), sid)).status, 404);
+  const again = request(resumed, init);
+  for (let i = 0; i < 200 && sent.length < 3; i++) await new Promise(r => setTimeout(r, 1));
+  assert.deepEqual(sent.map(frame => frame.seq), [1, 2, 3]);
+  assert.ok(sent.every(frame => frame.owner === owner));
+  resumed.webSocketMessage(socket, reply(stale));
+  assert.equal(resumed.pending.size, 1);
+  resumed.webSocketMessage(socket, reply(sent[2].id));
+  assert.notEqual((await again).headers.get("Mcp-Session-Id"), sid);
+});
+
+test("fail closed on unexpected session loss, revocation, rotation and cross-device state", async t => {
+  const {wake, owner, channel} = hibernation(t);
+  const saved = {v: 1, device: "abc", owner, active: false, seq: 42};
+  for (const [value, rows, name] of [
+    [undefined], [{...saved, active: true}], [{...saved, seq: -1}], [{...saved, seq: 1.5}],
+    [{...saved, owner: hash("forged")}], [{...saved, v: 2}], [saved, {}],
+    [saved, {abc: {...row, agent: hash(token())}}], [saved, {abc: {...row, client: hash(token())}}],
+    [saved, {abc: row}, "other"],
+  ]) {
+    const ws = channel(value);
+    assert.equal((await wake([ws], rows, name)).socket, undefined);
+    assert.equal(ws.closed, true);
+  }
+  const ambiguous = [channel(saved), channel(saved)];
+  assert.equal((await wake(ambiguous)).socket, undefined);
+  assert.ok(ambiguous.every(ws => ws.closed));
+});
+
+test("checkpoint failure never forwards a request without replay state", async t => {
+  const {wake, request, owner, sent, channel} = hibernation(t);
+  const socket = channel();
+  const obj = await wake([]);
+  obj.attach(socket, {device: "abc", row, owner});
+  socket.serializeAttachment = () => { throw new Error("failed"); };
+  assert.equal((await request(obj, init)).status, 503);
+  assert.equal(socket.closed, true);
+  assert.equal(obj.pending.size, 0);
+  assert.deepEqual(sent, []);
+});

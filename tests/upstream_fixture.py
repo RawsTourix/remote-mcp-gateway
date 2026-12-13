@@ -1,13 +1,19 @@
 """Synthetic local MCP server. Run without arguments for stdio, or pass a port."""
+
 import asyncio
+from mcp.server.fastmcp import Context
 import os
 import sys
 
 from mcp import types
 from mcp.server.fastmcp import FastMCP
 
-app = FastMCP("Fixture", port=int(sys.argv[1]) if len(sys.argv) > 1 else 8000,
-              json_response=True, log_level="ERROR")
+app = FastMCP(
+    "Fixture",
+    port=int(sys.argv[1]) if len(sys.argv) > 1 else 8000,
+    json_response=True,
+    log_level="ERROR",
+)
 
 
 @app.tool()
@@ -15,10 +21,14 @@ def echo(text: str) -> types.CallToolResult:
     return types.CallToolResult(
         content=[
             types.TextContent(type="text", text=text),
-            types.ImageContent(type="image", mimeType="image/png", data=(
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
-                "/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
-            )),
+            types.ImageContent(
+                type="image",
+                mimeType="image/png",
+                data=(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
+                    "/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+                ),
+            ),
         ],
         structuredContent={"text": text},
     )
@@ -41,6 +51,23 @@ async def wait(seconds: float) -> str:
         cancelled = True
         raise
     return "done"
+
+
+@app.tool()
+async def count(seconds: float, ctx: Context) -> str:
+    await ctx.report_progress(1, 2, "fixture private progress")
+    await asyncio.sleep(seconds)
+    await ctx.report_progress(2, 2)
+    return "counted"
+
+
+@app.tool()
+def large(size: int) -> types.CallToolResult:
+    if not 0 < size <= 9000000:
+        raise ValueError("size outside fixture bounds")
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text="a" * size)]
+    )
 
 
 @app.tool()

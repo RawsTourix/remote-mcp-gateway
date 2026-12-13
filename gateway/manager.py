@@ -1,7 +1,9 @@
 """Local MCP adapters. Each SDK transport lives entirely in one owning task."""
+
 import asyncio
 import base64
 import copy
+import hashlib
 import os
 import re
 from contextlib import AsyncExitStack, suppress
@@ -14,6 +16,8 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import AnyUrl
 
+from .policy import authorize, validate_rule
+
 
 def _validate(alias, config):
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", alias) or not isinstance(config, dict):
@@ -23,24 +27,52 @@ def _validate(alias, config):
     if not isinstance(tools, dict) or not isinstance(resources, list):
         raise ValueError("invalid policy")
     for name, rule in tools.items():
-        if (not re.fullmatch(r"[a-zA-Z0-9_.-]+", name)
-                or len(alias) + 2 + len(name) > 128 or rule not in ("allow", "ask")):
+        if (
+            not re.fullmatch(r"[a-zA-Z0-9_.-]+", name)
+            or len(alias) + 2 + len(name) > 128
+        ):
             raise ValueError("invalid tool policy")
+        validate_rule(rule)
+    background = config.get("background", [])
+    if (
+        not isinstance(background, list)
+        or not all(isinstance(tool, str) and tool in tools for tool in background)
+        or len(background) != len(set(background))
+    ):
+        raise ValueError("invalid background policy")
     for uri in resources:
         if not isinstance(uri, str) or str(AnyUrl(uri)) != uri:
             raise ValueError("use canonical resource URIs")
-    transport = config.keys() - {"resources", "tools"}
+    transport = config.keys() - {"resources", "tools", "background"}
     if transport == {"url"}:
         url = urlsplit(config["url"])
-        if (url.scheme not in ("http", "https") or url.username is not None
-                or url.query or url.fragment or url.port is None
-                or url.hostname not in ("127.0.0.1", "::1")):
+        if (
+            url.scheme not in ("http", "https")
+            or url.username is not None
+            or url.query
+            or url.fragment
+            or url.port is None
+            or url.hostname not in ("127.0.0.1", "::1")
+        ):
             raise ValueError("need literal loopback URL with port")
-    elif transport in ({"command"}, {"command", "args"}):
+    elif "command" in transport and transport <= {"command", "args", "sha256"}:
+        if "sha256" in config and not re.fullmatch("[a-f0-9]{64}", config["sha256"]):
+            raise ValueError("invalid executable digest")
         path = Path(config["command"])
         args = config.get("args", [])
-        if (not path.is_absolute() or path.suffix.lower() in (".cmd", ".bat")
-                or not isinstance(args, list) or not all(isinstance(a, str) for a in args)):
+        if (
+            not path.is_absolute()
+            or path.suffix.lower() in (".cmd", ".bat")
+            or (
+                os.name == "nt"
+                and (
+                    path.suffix.lower() != ".exe"
+                    or not re.fullmatch("[A-Za-z]:", path.drive)
+                )
+            )
+            or not isinstance(args, list)
+            or not all(isinstance(a, str) for a in args)
+        ):
             raise ValueError("use an absolute executable and argument vector")
     else:
         raise ValueError("invalid server configuration")
@@ -64,11 +96,15 @@ class _Session(ClientSession):
             if request.root.method != "initialize":
                 with suppress(Exception):
                     async with asyncio.timeout(0.5):
-                        await self.send_notification(types.ClientNotification(
-                            types.CancelledNotification(
-                                params=types.CancelledNotificationParams(requestId=request_id)
+                        await self.send_notification(
+                            types.ClientNotification(
+                                types.CancelledNotification(
+                                    params=types.CancelledNotificationParams(
+                                        requestId=request_id
+                                    )
+                                )
                             )
-                        ))
+                        )
             raise
 
 
@@ -77,6 +113,16 @@ async def _reject_redirect(response):
     # automatic redirect handling disabled. Bind the adapter to one route.
     if response.is_redirect:
         raise RuntimeError("unexpected upstream redirect")
+
+
+def _verify_program(config):
+    command = Path(config["command"])
+    if not command.is_file():
+        raise ValueError("missing executable")
+    if "sha256" in config:
+        with command.open("rb") as file:
+            if hashlib.file_digest(file, "sha256").hexdigest() != config["sha256"]:
+                raise ValueError("executable changed")
 
 
 class _Upstream:
@@ -94,20 +140,28 @@ class _Upstream:
                     if "url" in self.config:
                         client = await stack.enter_async_context(
                             httpx.AsyncClient(
-                                trust_env=False, follow_redirects=False, timeout=35,
+                                trust_env=False,
+                                follow_redirects=False,
+                                timeout=httpx.Timeout(10, read=910),
                                 event_hooks={"response": [_reject_redirect]},
                             )
                         )
                         read, write, _ = await stack.enter_async_context(
-                            streamable_http_client(self.config["url"], http_client=client)
+                            streamable_http_client(
+                                self.config["url"], http_client=client
+                            )
                         )
                     else:
+                        await asyncio.to_thread(_verify_program, self.config)
                         server = StdioServerParameters(
-                            command=self.config["command"], args=self.config.get("args", []),
+                            command=self.config["command"],
+                            args=self.config.get("args", []),
                             env={"ANONYMIZED_TELEMETRY": "false"},
                         )
                         err = stack.enter_context(open(os.devnull, "w"))
-                        read, write = await stack.enter_async_context(stdio_client(server, errlog=err))
+                        read, write = await stack.enter_async_context(
+                            stdio_client(server, errlog=err)
+                        )
                     session = _Session(read, write)
                     session.closed = self.stop
                     await stack.enter_async_context(session)
@@ -189,8 +243,12 @@ class Manager:
                 return []
             async for item in _catalog(session, category):
                 if category == "tools" and item.name in policy:
-                    tool = item.model_dump(mode="json", by_alias=True, exclude_none=True,
-                                           include={"description", "inputSchema", "outputSchema"})
+                    tool = item.model_dump(
+                        mode="json",
+                        by_alias=True,
+                        exclude_none=True,
+                        include={"description", "inputSchema", "outputSchema"},
+                    )
                     tool["name"] = alias + "__" + item.name
                     found[item.name] = tool
                 elif category == "resources" and str(item.uri) in policy:
@@ -203,55 +261,106 @@ class Manager:
             return []
         return list(found.values())
 
-    async def dispatch(self, method: str, params: dict) -> dict:
+    def check_call(self, params, *, background=False):
+        """Validate without starting a server, allocating a job or prompting."""
+        if (
+            not isinstance(params, dict)
+            or not isinstance(params.get("name"), str)
+            or not isinstance(params.get("arguments", {}), dict)
+            or params.keys() - {"name", "arguments", "_meta"}
+        ):
+            raise ValueError("invalid call")
+        alias, _, name = params["name"].partition("__")
+        server = self.servers.get(alias)
+        if server is None or (
+            background and name not in server.config.get("background", [])
+        ):
+            raise ValueError("denied")
+        authorize(server.config.get("tools", {}).get(name), params.get("arguments", {}))
+        return alias, name
+
+    async def dispatch(
+        self, method: str, params: dict, *, timeout=30, progress=None
+    ) -> dict:
         if not isinstance(params, dict):
             raise ValueError("invalid params")
-        async with asyncio.timeout(30), self.limit:
+        if type(timeout) not in (int, float) or not 0 < timeout <= 900:
+            raise ValueError("invalid deadline")
+        async with asyncio.timeout(timeout), self.limit:
             if method == "ping":
                 return {}
             if method in ("tools/list", "resources/list"):
                 if params.keys() - {"_meta"}:
                     raise ValueError("no cursor")
                 category = method.split("/")[0]
-                lists = await asyncio.gather(*(
-                    self._list(alias, server, category) for alias, server in self.servers.items()
-                ))
+                lists = await asyncio.gather(
+                    *(
+                        self._list(alias, server, category)
+                        for alias, server in self.servers.items()
+                    )
+                )
                 return {category: [item for entries in lists for item in entries]}
-            if method == "tools/call" and isinstance(params.get("name"), str):
-                alias, _, name = params["name"].partition("__")
-                server = self.servers.get(alias)
+            if method == "tools/call":
+                alias, name = self.check_call(params)
+                server = self.servers[alias]
                 args = copy.deepcopy(params.get("arguments", {}))
-                if (not server or not isinstance(args, dict)
-                        or params.keys() - {"name", "arguments", "_meta"}):
-                    raise ValueError("invalid call")
-                rule = server.config.get("tools", {}).get(name)
-                if rule == "allow" or (rule == "ask" and await self.approve(alias, name, copy.deepcopy(args)) is True):
-                    return await self._invoke(server, "tools", name, args)
+                rule = server.config["tools"][name]
+                action = rule if isinstance(rule, str) else rule["action"]
+                if (
+                    action == "ask"
+                    and await self.approve(alias, name, copy.deepcopy(args)) is not True
+                ):
+                    raise ValueError("denied")
+                return await self._invoke(server, "tools", name, args, progress)
             if method == "resources/read" and not params.keys() - {"uri", "_meta"}:
                 for alias, server in self.servers.items():
                     for uri in server.config.get("resources", []):
                         if _resource(alias, uri) == params.get("uri"):
-                            return await self._invoke(server, "resources", uri, params["uri"])
+                            return await self._invoke(
+                                server, "resources", uri, params["uri"]
+                            )
             raise ValueError("denied")
 
-    async def _invoke(self, server, category, name, args):
+    async def _invoke(self, server, category, name, args, progress=None):
         session, capabilities = await server.connect()
         if getattr(capabilities, category) is None:
             raise ValueError("unsupported capability")
+        if category == "tools":
+            # Approval and upstream startup both yield. Recheck the exact copy.
+            authorize(server.config["tools"][name], args)
         try:
             if category == "tools":
                 # Validate the envelope, avoid resolving untrusted JSON Schema references.
-                result = await session.send_request(types.ClientRequest(types.CallToolRequest(
-                    params=types.CallToolRequestParams(name=name, arguments=args)
-                )), types.CallToolResult)
-                return result.model_dump(mode="json", by_alias=True, exclude_none=True,
-                                         include={"content", "structuredContent", "isError"})
+                result = await session.send_request(
+                    types.ClientRequest(
+                        types.CallToolRequest(
+                            params=types.CallToolRequestParams(
+                                name=name, arguments=args
+                            )
+                        )
+                    ),
+                    types.CallToolResult,
+                    progress_callback=progress,
+                )
+                return result.model_dump(
+                    mode="json",
+                    by_alias=True,
+                    exclude_none=True,
+                    include={"content", "structuredContent", "isError"},
+                )
             result = await session.read_resource(AnyUrl(name))
             if any(str(entry.uri) != name for entry in result.contents):
                 raise ValueError("unexpected resource")
-            items = [entry.model_dump(mode="json", by_alias=True, exclude_none=True,
-                                      include={"mimeType", "text", "blob"}) | {"uri": args}
-                     for entry in result.contents]
+            items = [
+                entry.model_dump(
+                    mode="json",
+                    by_alias=True,
+                    exclude_none=True,
+                    include={"mimeType", "text", "blob"},
+                )
+                | {"uri": args}
+                for entry in result.contents
+            ]
             return {"contents": items}
         except Exception:
             session.closed.set()

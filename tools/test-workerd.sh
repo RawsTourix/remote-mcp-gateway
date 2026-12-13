@@ -9,7 +9,7 @@ echo "2941646806a551d9ed229976bb417f2ba963ca6f3a1a0c09f94b3de7575bcaa0  $tmp/run
 tar -C "$tmp" -xzf "$tmp/runtime.tgz" package/bin/workerd
 export WORKERD="$tmp/package/bin/workerd"
 "$WORKERD" --version
-python -m unittest tests.test_e2e -v
+LONG_TEST=1 python -m unittest tests.test_e2e tests.test_tasks.Network -v
 if [[ "${1:-}" == "--benchmark" ]]; then
   python -m tests.benchmark
 fi
