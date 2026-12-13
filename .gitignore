@@ -11,3 +11,5 @@ config.json
 *.pem
 *.key
 .codex/
+wheels/
+*.whl

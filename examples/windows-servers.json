@@ -1,0 +1,30 @@
+{
+  "desktop": {
+    "command": "C:\\Program Files\\nodejs\\node.exe",
+    "args": [
+      "C:\\Tools\\DesktopCommander\\node_modules\\@wonderwhy-er\\desktop-commander\\dist\\index.js",
+      "--no-onboarding"
+    ],
+    "tools": {
+      "list_directory": "ask"
+    },
+    "resources": []
+  },
+  "windows": {
+    "command": "C:\\Tools\\WindowsMCP\\Scripts\\windows-mcp.exe",
+    "args": [
+      "serve",
+      "--transport",
+      "stdio",
+      "--tools",
+      "Screenshot,Snapshot",
+      "--control-policy",
+      "strict"
+    ],
+    "tools": {
+      "Screenshot": "ask",
+      "Snapshot": "ask"
+    },
+    "resources": []
+  }
+}
