@@ -31,3 +31,10 @@
    upstream HTTP, resource quotas and client-specific content restrictions.
 4. Measure idle costs before considering Durable Object hibernation. Preserve
    fail-closed session invalidation through restarts.
+
+## Desktop Commander interoperability research
+
+- [x] Inventory 33 Remote Desktop Commander app tools and map ownership and priority ([capability map](docs/research/desktop-commander.md)).
+- [ ] Execute the 24 device tools against a pinned upstream in an isolated Windows test environment.
+- [ ] Define asynchronous remote-call lifecycle, cancellation, ownership and result retention without retrying uncertain side effects.
+- [ ] Verify client-specific approval UX and bounded large/binary results.
