@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+.dev.vars*
+.wrangler/
+node_modules/
+agent.bin
+devices.json
+config.json
+*.pem
+*.key
+.codex/
