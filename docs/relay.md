@@ -116,3 +116,7 @@ loopback sockets and pipes to exercise the same JS authorization, session,
 routing and response code. This substitutes the object directory and
 WebSocket upgrade. It does not validate Cloudflare deployment, TLS, billing,
 runtime scheduling, edge limits or availability. Never expose the fixture.
+
+The additional [native workerd test](verification.md) exercises the actual
+WebSocketPair, Durable Object namespace and Worker module under local TLS.
+Its in-memory storage and temporary certificate are test-only.

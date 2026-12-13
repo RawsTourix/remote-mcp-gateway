@@ -120,7 +120,7 @@ async def serve(ws, servers, approve):
                 payload = initialize(params)
                 if "result" in payload:
                     manager = await stack.enter_async_context(Manager(servers, approve))
-            elif not initialized:
+            elif not initialized and method != "ping":
                 payload = error(-32600, "Session not initialized")
             elif method not in METHODS:
                 payload = error(-32601, "Method not found")
@@ -141,7 +141,7 @@ async def reject_redirect(*args):
     raise ValueError("Relay redirects prohibited")
 
 
-async def run(origin, device, agent_token, servers, approve, stop_event, on_connection=None):
+async def run(origin, device, agent_token, servers, approve, stop_event, on_connection=None, *, tls=None):
     parsed = urlsplit(origin)
     if (not parsed.hostname or parsed.username is not None or parsed.path or parsed.query
             or parsed.fragment or (parsed.scheme != "https" and
@@ -160,9 +160,11 @@ async def run(origin, device, agent_token, servers, approve, stop_event, on_conn
             started = asyncio.get_running_loop().time()
             try:
                 async with asyncio.timeout(12):
-                    ws = await client.ws_connect(url, headers=headers, heartbeat=25,
+                    ws = await client.ws_connect(url, headers=headers, heartbeat=25, ssl=tls or True,
                         timeout=aiohttp.ClientWSTimeout(ws_close=2), max_msg_size=LIMIT + 1)
                 async with ws:
+                    if stop_event.is_set():
+                        return
                     if on_connection:
                         on_connection(True)
                     print("Relay connected", flush=True)

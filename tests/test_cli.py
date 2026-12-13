@@ -42,6 +42,19 @@ class Operator(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             cli.read_config(self.home)
 
+    def test_configuration_check(self):
+        config = self.home / "config.json"
+        self.config["servers"]["demo"] = dict(command=sys.executable, tools={"echo": "ask"})
+        config.write_text(json.dumps(self.config))
+        with redirect_stdout(self.out), patch("subprocess.Popen") as spawn:
+            self.assertEqual(cli.main(self.args + ["check"]), 0)
+            spawn.assert_not_called()
+        self.assertIn("interactive tools 1", self.out.getvalue())
+        self.config["servers"]["demo"]["tools"]["echo"] = "yes"
+        config.write_text(json.dumps(self.config))
+        with self.assertRaises(ValueError):
+            cli.check_config(self.home)
+
     def test_origins(self):
         cli.validate("http://127.0.0.1:8787", "test")
         for host in ("http://localhost", "https://host:0", "https://host:99999",

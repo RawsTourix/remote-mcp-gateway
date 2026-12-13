@@ -236,6 +236,31 @@ async def serve(home):
                 on_connection(False)
 
 
+def check_config(home):
+    """Check policy and the local installation without starting upstreams."""
+    from .manager import Manager
+
+    config = read_config(home)
+    servers = config["servers"]
+    Manager(servers, None)
+    for alias, entry in servers.items():
+        if "command" in entry:
+            file = Path(entry["command"])
+            if not file.is_file() or not os.access(file, os.X_OK):
+                print(alias, "executable missing or inaccessible", file=sys.stderr)
+                return 1
+        rules = list(entry.get("tools", {}).values())
+        print(alias, "automatic tools", rules.count("allow"), "interactive tools",
+              rules.count("ask"), "readable resources", len(entry.get("resources", [])))
+    if (home / "agent.bin").exists():
+        credential(home, config)
+        print("Local credential binding OK")
+    else:
+        print("Not paired yet")
+    print("Configuration OK. No server connections attempted.")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", type=Path, default=Path.home() / ".remote-mcp-gateway")
@@ -244,7 +269,7 @@ def main(argv=None):
     init.add_argument("origin")
     init.add_argument("device")
     init.add_argument("--demo", action="store_true")
-    for name in ("pair", "status", "run", "stop", "revoke", "panel"):
+    for name in ("pair", "check", "status", "run", "stop", "revoke", "panel"):
         commands.add_parser(name)
     args = parser.parse_args(argv)
     home = args.home
@@ -255,6 +280,8 @@ def main(argv=None):
         if args.command == "init":
             initialize(home, args.origin, args.device, args.demo)
             print("Created", home / "config.json")
+        elif args.command == "check":
+            return check_config(home)
         elif args.command == "pair":
             pair(home, read_config(home))
         elif args.command == "run":

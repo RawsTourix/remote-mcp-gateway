@@ -1,5 +1,6 @@
 """Measure warm echo over loopback. Run with python -m tests.benchmark."""
 import asyncio
+from contextlib import AsyncExitStack
 import sys
 import time
 from statistics import median
@@ -9,7 +10,9 @@ from .test_e2e import System
 
 async def main():
     system = System()
-    try:
+    async with AsyncExitStack() as cleanup:
+        system.addCleanup = cleanup.callback
+        system.addAsyncCleanup = cleanup.push_async_callback
         await system.asyncSetUp()
         await system.start()
         await system.handshake()
@@ -35,14 +38,5 @@ async def main():
             usage = resource.getrusage(resource.RUSAGE_SELF)
             print(f"client+agent peak RSS={usage.ru_maxrss} KiB "
                   f"CPU={usage.ru_utime+usage.ru_stime:.2f}s")
-    finally:
-        while system._cleanups:
-            fn, args, kwargs = system._cleanups.pop()
-            if asyncio.iscoroutinefunction(fn):
-                await fn(*args, **kwargs)
-            else:
-                fn(*args, **kwargs)
-
-
 if __name__ == "__main__":
     asyncio.run(main())

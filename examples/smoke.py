@@ -12,12 +12,16 @@ from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 
 
-async def probe(url: str, token: str) -> None:
+async def probe(url: str, token: str, *, tls=None) -> None:
+    async def reject_redirect(response):
+        if response.is_redirect:
+            raise ValueError("unexpected redirect")
+
     challenge = secrets.token_hex(16)
     async with asyncio.timeout(50), httpx.AsyncClient(
         headers={"Authorization": "Bearer " + token},
-        follow_redirects=False,
-        trust_env=False,
+        follow_redirects=False, event_hooks={"response": [reject_redirect]},
+        trust_env=False, verify=tls or True,
         timeout=40,
     ) as client:
         async with streamable_http_client(url, http_client=client) as (read, write, session_id):

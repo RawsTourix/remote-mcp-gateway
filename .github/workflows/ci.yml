@@ -27,3 +27,7 @@ jobs:
       - run: python -m unittest discover -v
       - if: runner.os == 'Linux'
         run: python tools/audit_lock.py
+      - name: Exercise the actual Worker and Durable Object over loopback TLS
+        if: runner.os == 'Linux'
+        run: |
+          bash tools/test-workerd.sh

@@ -83,3 +83,8 @@ away from this console.
   Use separate OS identities or isolation for untrusted upstream servers.
 * Error text deliberately omits raw exception details. Check permissions,
   active profile, syntax, existing files and console availability first.
+
+Run `python -m gateway.cli check` before starting. It validates the profile,
+checks configured executable access, reports grant counts and checks the
+local credential binding when paired. It does not launch programs, inspect
+script arguments, verify publisher signatures or probe network services.

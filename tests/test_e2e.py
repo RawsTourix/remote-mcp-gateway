@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import sys
+import ssl
 import unittest
 import tempfile
 
@@ -40,14 +41,17 @@ class System(unittest.IsolatedAsyncioTestCase):
                     break
                 except OSError:
                     await asyncio.sleep(.05)
-        self.origin = f"http://127.0.0.1:{port}"
+        self.tls = None
+        if os.getenv("WORKERD"):
+            self.tls = ssl.create_default_context(cafile=str(Path(tmp.name) / "cert.pem"))
+        scheme = "https" if self.tls else "http"
+        self.origin = f"{scheme}://127.0.0.1:{port}"
         self.url = self.origin + "/v1/demo/mcp"
-        self.http = aiohttp.ClientSession()
+        self.http = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.tls or True))
         self.addAsyncCleanup(self.http.close)
         self.headers = {"Authorization": "Bearer " + self.client}
         self.servers = {"demo": dict(command=sys.executable,
             args=[str(ROOT / "tests/upstream_fixture.py")], tools={"echo": "allow"})}
-        self.sid = None
 
     async def shutdown(self):
         if self.proc.returncode is None:
@@ -60,7 +64,7 @@ class System(unittest.IsolatedAsyncioTestCase):
         async def deny(*args):
             return False
         self.runner = asyncio.create_task(run(self.origin, "demo", self.agent,
-            self.servers, deny, self.stop, lambda up: self.up.set() if up else self.up.clear()))
+            self.servers, deny, self.stop, lambda up: self.up.set() if up else self.up.clear(), tls=self.tls))
         self.addAsyncCleanup(self.finish, self.stop, self.runner)
         await asyncio.wait_for(self.up.wait(), 8)
 
@@ -90,16 +94,22 @@ class System(unittest.IsolatedAsyncioTestCase):
         data = await self.rpc("tools/call", i, name="demo__echo", arguments={"text": str(i)})
         self.assertEqual(data["result"]["structuredContent"], {"text": str(i)})
 
+    @unittest.skipUnless(os.getenv("WORKERD"), "requires local workerd TLS")
+    async def test_unknown_ca(self):
+        async with aiohttp.ClientSession() as session:
+            with self.assertRaises(aiohttp.ClientConnectorCertificateError):
+                await session.get(self.url)
+
     async def test_sdk_reconnect(self):
         await self.rpc("ping", 0, 503)
         await self.start()
-        await probe(self.url, self.client)
+        await probe(self.url, self.client, tls=self.tls)
         # Replace the agent socket to force a real reconnect of the original.
         self.up.clear()
         async with self.http.ws_connect(self.origin + "/v1/demo/agent",
                 headers={"Authorization": "Bearer " + self.agent}):
             await asyncio.wait_for(self.up.wait(), 8)
-        await probe(self.url, self.client)
+        await probe(self.url, self.client, tls=self.tls)
         await self.finish(self.stop, self.runner)
         await self.rpc("ping", 1, 503)
 
