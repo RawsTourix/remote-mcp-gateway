@@ -35,3 +35,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           bash tools/test-workerd.sh
+
+      - name: Build and validate offline Windows CPython 3.13 wheelhouse
+        if: runner.os == 'Windows' && matrix.python == '3.13'
+        run: |
+          python -m pip download --require-hashes --only-binary=:all: --index-url https://pypi.org/simple/ -r requirements.txt --dest wheelhouse
+          python -m pip install --dry-run --ignore-installed --no-index --find-links wheelhouse --require-hashes -r requirements.txt
+      - name: Upload reviewed wheels for offline installation
+        if: runner.os == 'Windows' && matrix.python == '3.13'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wheelhouse-windows-cp313-x64
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

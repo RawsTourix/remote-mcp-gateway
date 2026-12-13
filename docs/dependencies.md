@@ -40,3 +40,21 @@ other optional native accelerators; their performance is not assumed equal.
 Windows 3.13 is a candidate until the new matrix job passes installation and
 regression checks. Linux 3.13, free-threaded builds and 3.11 are not validated.
 Never bypass hash checking if another wheel is required.
+
+### Offline installation when PyPI discovery fails
+
+The Windows 3.13 CI job builds a wheelhouse from the existing hash-locked
+requirements and validates offline dependency resolution. Download the
+`wheelhouse-windows-cp313-x64` artifact from the successful run for the
+same commit you checked out. Extract the archive into a local `wheelhouse`
+directory, then run from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --no-index --find-links .\wheelhouse --require-hashes -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+```
+
+The artifact is not a new source of trust: pip must verify every wheel
+against the committed lock. Do not install from an unsuccessful or unrelated
+run or bypass the hashes. Wheels are not committed to Git. Local index
+failures do not establish their cause or imply a package is unavailable globally.
