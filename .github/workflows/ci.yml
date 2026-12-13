@@ -8,6 +8,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
+        python: ['3.12']
+        include:
+          - os: windows-2025
+            python: '3.13'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -16,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
@@ -31,3 +35,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           bash tools/test-workerd.sh
+
+      - name: Build and validate offline Windows CPython 3.13 wheelhouse
+        if: runner.os == 'Windows' && matrix.python == '3.13'
+        run: |
+          python -m pip download --require-hashes --only-binary=:all: --index-url https://pypi.org/simple/ -r requirements.txt --dest wheelhouse
+          python -m pip install --dry-run --ignore-installed --no-index --find-links wheelhouse --require-hashes -r requirements.txt
+      - name: Upload reviewed wheels for offline installation
+        if: runner.os == 'Windows' && matrix.python == '3.13'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wheelhouse-windows-cp313-x64
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
