@@ -5,11 +5,22 @@ local tools through your own Cloudflare Worker. The agent initiates the
 connection. No inbound desktop port, public home IP or VPS is required.
 Cloudflare quotas apply. Start with a single operator and a disposable demo.
 
-**Genesis 0.1 review candidate.** Supports the sessionful MCP 2025-11-25
+**Genesis II · 0.2 review candidate.** Supports the sessionful MCP 2025-11-25
 tools/resources profile over Streamable HTTP. A stateless-only 2026 client
-is incompatible. The relay sees plaintext. Static bearer authentication
-does not match the currently documented ChatGPT custom server options.
+is incompatible. The relay sees plaintext. Choose static bearer or an [OAuth resource server](docs/oauth.md) with an external issuer.
 ChatGPT Plus and Work are unverified. See [clients](docs/clients.md).
+
+## New in Genesis II
+
+* [Desktop Commander](docs/research/desktop-commander.md) · 33 remote signatures,
+  [24 local tool exercises](docs/research/practical.md) on Linux through
+  the SDK manager and the TLS relay. The tested upstream has open advisories.
+* [Long operations](docs/tasks.md) · opt-in asynchronous tool execution,
+  task polling, cancellation and rejoining with the same principal.
+* [Native provider](docs/native.md) · optional scoped text, paged search
+  and two fixed subprocess profiles. No added npm dependencies.
+* [Argument policies](docs/upstream.md) and executable pins. [Hibernation](docs/relay.md)
+  reduces eligible idle time. See [verification](docs/genesis-ii.md).
 
 ## Run locally first
 
@@ -21,14 +32,14 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m pip check
-node --test relay/worker.test.mjs
+node --test relay/worker.test.mjs relay/oauth.test.mjs
 python -m unittest discover -v
 ```
 
 On glibc Linux x64 create the environment with `python3.12 -m venv .venv`
 and activate it with `source .venv/bin/activate`. Use the same pip and test
 commands. The default suite launches temporary loopback servers with
-synthetic keys. It needs no cloud account. The workerd-only test is skipped
+synthetic keys. It needs no cloud account. The workerd-only and long tests are skipped
 in this mode. On Linux x64 review and run `bash tools/test-workerd.sh --benchmark`
 for an additional checksum-verified native Worker test with HTTPS and WSS.
 See [test evidence](docs/verification.md) and [lock details](docs/dependencies.md).

@@ -1,0 +1,172 @@
+{
+  "create_directory": {
+    "deviceId?": "string",
+    "path": "string"
+  },
+  "edit_block": {
+    "content?": "unknown",
+    "deviceId?": "string",
+    "expected_replacements?": "number",
+    "file_path": "string",
+    "new_string?": "string",
+    "old_string?": "string",
+    "options?": "{ [key: string]: unknown; }",
+    "range?": "string"
+  },
+  "force_terminate": {
+    "deviceId?": "string",
+    "pid": "number"
+  },
+  "get_config": {
+    "deviceId?": "string"
+  },
+  "get_file_info": {
+    "deviceId?": "string",
+    "path": "string"
+  },
+  "get_more_search_results": {
+    "deviceId?": "string",
+    "length?": "number",
+    "offset?": "number",
+    "sessionId": "string"
+  },
+  "get_recent_tool_calls": {
+    "deviceId?": "string",
+    "maxResults?": "number",
+    "since?": "string",
+    "toolName?": "string"
+  },
+  "get_tool_result": {
+    "call_id": "string"
+  },
+  "get_usage_stats": {
+    "deviceId?": "string"
+  },
+  "interact_with_process": {
+    "deviceId?": "string",
+    "input": "string",
+    "pid": "number",
+    "timeout_ms?": "number",
+    "verbose_timing?": "boolean",
+    "wait_for_prompt?": "boolean"
+  },
+  "kill_process": {
+    "deviceId?": "string",
+    "pid": "number"
+  },
+  "list_devices": {},
+  "list_directory": {
+    "depth?": "number",
+    "deviceId?": "string",
+    "path": "string"
+  },
+  "list_processes": {
+    "deviceId?": "string"
+  },
+  "list_remote_tool_calls": {
+    "limit?": "number"
+  },
+  "list_searches": {
+    "deviceId?": "string"
+  },
+  "list_sessions": {
+    "deviceId?": "string"
+  },
+  "move_file": {
+    "destination": "string",
+    "deviceId?": "string",
+    "source": "string"
+  },
+  "read_file": {
+    "deviceId?": "string",
+    "isUrl?": "boolean",
+    "length?": "number",
+    "offset?": "number",
+    "options?": "{ [key: string]: unknown; }",
+    "path": "string",
+    "range?": "string",
+    "sheet?": "string"
+  },
+  "read_multiple_files": {
+    "deviceId?": "string",
+    "paths": "Array<string>"
+  },
+  "read_process_output": {
+    "deviceId?": "string",
+    "length?": "number",
+    "offset?": "number",
+    "pid": "number",
+    "timeout_ms?": "number",
+    "verbose_timing?": "boolean"
+  },
+  "read_remote_support_article": {
+    "article_id": "string",
+    "support_case_id?": "string"
+  },
+  "report_remote_support_outcome": {
+    "attempted_article_ids?": "Array<string>",
+    "outcome": "\"resolved\" | \"partially_resolved\" | \"still_blocked\"",
+    "outcome_detail?": "\"instructions_failed\" | \"instructions_unclear\" | \"article_not_relevant\" | \"resolved_by_other_means\" | \"unknown\"",
+    "resolution": "string",
+    "support_case_id": "string"
+  },
+  "review_device_call": {
+    "arguments": "{ [key: string]: unknown; }",
+    "client_error?": "string",
+    "likely_reason?": "string",
+    "summary": "string",
+    "tool_name": "\"get_config\" | \"set_config_value\" | \"read_file\" | \"read_multiple_files\" | \"write_file\" | \"write_pdf\" | \"create_directory\" | \"list_directory\" | \"move_file\" | \"start_search\" | \"get_more_search_results\" | \"stop_search\" | \"list_searches\" | \"get_file_info\" | \"edit_block\" | \"start_process\" | \"read_process_output\" | \"interact_with_process\" | \"force_terminate\" | \"list_sessions\" | \"list_processes\" | \"kill_process\" | \"get_usage_stats\" | \"get_recent_tool_calls\""
+  },
+  "search_remote_support": {
+    "kind": "\"question\" | \"problem\"",
+    "query": "string",
+    "support_case_id?": "string"
+  },
+  "set_config_value": {
+    "deviceId?": "string",
+    "key": "string",
+    "value": "string | number | boolean | Array<string> | null"
+  },
+  "shutdown": {
+    "deviceId?": "string"
+  },
+  "start_process": {
+    "command": "string",
+    "deviceId?": "string",
+    "shell?": "string",
+    "timeout_ms?": "number",
+    "verbose_timing?": "boolean"
+  },
+  "start_search": {
+    "contextLines?": "number",
+    "deviceId?": "string",
+    "earlyTermination?": "boolean",
+    "filePattern?": "string",
+    "ignoreCase?": "boolean",
+    "includeHidden?": "boolean",
+    "literalSearch?": "boolean",
+    "maxResults?": "number",
+    "path": "string",
+    "pattern": "string",
+    "searchType?": "\"files\" | \"content\"",
+    "timeout_ms?": "number"
+  },
+  "stop_search": {
+    "deviceId?": "string",
+    "sessionId": "string"
+  },
+  "who_am_i": {},
+  "write_file": {
+    "content": "string",
+    "deviceId?": "string",
+    "mode?": "\"rewrite\" | \"append\"",
+    "path": "string"
+  },
+  "write_pdf": {
+    "content": "string | Array<{ markdown?: string; pageIndex: number; pdfOptions?: { [key: string]: unknown; }; sourcePdfPath?: string; type: \"insert\"; } | { pageIndexes: Array<number>; type: \"delete\"; }>",
+    "deviceId?": "string",
+    "options?": "{ [key: string]: unknown; }",
+    "outputPath?": "string",
+    "path": "string"
+  }
+}

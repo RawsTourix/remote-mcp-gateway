@@ -1,3 +1,4 @@
+import {settings, metadata, authorizeClient} from "./oauth.mjs";
 const bytes = new TextEncoder();
 const MAX = 1024 * 1024;
 const object = x => x !== null && typeof x === "object" && !Array.isArray(x);
@@ -12,16 +13,30 @@ function credentials(env, device) {
     if (!object(rows) || !Object.hasOwn(rows, device)) return;
     const hashes = new Set();
     for (const row of Object.values(rows)) {
-      for (const hash of [row.agent, row.client]) {
+      if (!object(row) || Object.hasOwn(row, "oauth") === Object.hasOwn(row, "client")) return;
+      if (Object.hasOwn(row, "oauth")) {
+        row.oauth = settings(env, row.oauth);
+        // Private binding input only. Hash before crossing any boundary.
+        row.client = "oauth:" + JSON.stringify(row.oauth);
+      }
+      for (const hash of row.oauth ? [row.agent] : [row.agent, row.client]) {
         if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash) || hashes.has(hash)) return;
         hashes.add(hash);
       }
     }
-    return rows[device];
+    return {...rows[device], hashes};
   } catch { /* missing or malformed secret */ }
 }
 
-async function authorize(req, env) {
+async function digest(value) {
+  const bytesOut = await crypto.subtle.digest("SHA-256", bytes.encode(value));
+  return Array.from(new Uint8Array(bytesOut), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+const binding = (device, row) => digest(JSON.stringify([device, row.agent, row.client]));
+const internalHeader = "X-Gateway-Principal";
+
+async function authorize(req, env, internal = false) {
   const url = new URL(req.url);
   if (url.protocol !== "https:" || req.headers.has("Origin")) return empty(403);
   const match = /^\/v1\/([a-z0-9-]{1,48})\/(agent|mcp)$/.exec(url.pathname);
@@ -30,28 +45,45 @@ async function authorize(req, env) {
   const agent = path === "agent";
   const row = credentials(env, device);
   const token = /^Bearer ([\w-]{32,128})$/i.exec(req.headers.get("Authorization") || "");
-  if (token && row) {
-    const digest = await crypto.subtle.digest("SHA-256", bytes.encode(token[1]));
+  const hash = token && await digest(token[1]);
+  if (!agent && row?.oauth) {
+    if (internal) {
+      if (req.headers.has("Authorization") || req.headers.get(internalHeader) !== await binding(device, row))
+        return empty(403);
+    } else {
+      const deny = await authorizeClient(req, row.oauth, row.hashes.has(hash));
+      if (deny) return deny;
+    }
+  } else {
+    if (!row || !hash) return empty(401, {"WWW-Authenticate": "Bearer"});
     const expected = row[agent ? "agent" : "client"];
     let diff = 0;
-    for (const [i, b] of new Uint8Array(digest).entries()) {
-      diff |= b ^ parseInt(expected.slice(i * 2, i * 2 + 2), 16);
-    }
-    if (!diff) {
-      if (agent && (req.method !== "GET" || req.headers.get("Upgrade")?.toLowerCase() !== "websocket"))
-        return empty(426);
-      if (!agent && !["POST", "DELETE"].includes(req.method))
-        return empty(405, {Allow: "POST, DELETE"});
-      return {device, agent, row};
-    }
+    for (let i = 0; i < hash.length; i++) diff |= hash.charCodeAt(i) ^ expected.charCodeAt(i);
+    if (diff) return empty(401, {"WWW-Authenticate": "Bearer"});
   }
-  return empty(401, {"WWW-Authenticate": "Bearer"});
+  if (agent && (req.method !== "GET" || req.headers.get("Upgrade")?.toLowerCase() !== "websocket"))
+    return empty(426);
+  if (!agent && !["POST", "DELETE"].includes(req.method))
+    return empty(405, {Allow: "POST, DELETE"});
+  return {device, agent, row};
 }
 
 export default {
   async fetch(req, env) {
+    const publicInfo = metadata(req, env, credentials);
+    if (publicInfo) return publicInfo;
+    if (req.headers.has(internalHeader)) return empty(403);
     const auth = await authorize(req, env);
     if (auth instanceof Response) return auth;
+    if (!auth.agent && auth.row.oauth) {
+      // Only this Worker can invoke its private Durable Object binding.
+      // Strip the bearer and overwrite any client-provided routing hints.
+      const headers = new Headers();
+      for (const name of ["Content-Type", "Mcp-Session-Id", "Mcp-Protocol-Version"])
+        if (req.headers.has(name)) headers.set(name, req.headers.get(name));
+      headers.set(internalHeader, await binding(auth.device, auth.row));
+      req = new Request(req, {headers});
+    }
     return env.DEVICES_DO.getByName(auth.device).fetch(req);
   }
 };
@@ -103,8 +135,16 @@ async function parseBody(req) {
   return empty(400);
 }
 
-// One object per device. Standard WebSockets keep volatile replay and routing
-// state alive. Eviction tears down the socket and invalidates its session.
+// Bind agent-side work and hibernation metadata to the complete pairing
+// generation. Never transmit tokens, verifiers or OAuth identities to tools.
+const generation = (device, row) => digest(JSON.stringify(["agent-v1", device, row.agent, row.client]));
+
+function closeSocket(socket) {
+  try { socket.close(1000); } catch { /* already closed */ }
+}
+
+// One object per device. Only sessionless sockets are recoverable. The
+// session timer prevents normal hibernation while replay state is in memory.
 export class Device {
   constructor(ctx, env) {
     this.env = env;
@@ -112,12 +152,48 @@ export class Device {
     this.readers = 0;
     this.timeout = 35000;
     this.idle = 300000;
+    this.ctx = ctx;
+    if (ctx) {
+      const sockets = ctx.getWebSockets();
+      if (sockets.length) ctx.blockConcurrencyWhile(() => this.restore(sockets));
+    }
+  }
+
+  owns(device) {
+    return !this.ctx || this.ctx.id.equals(this.env.DEVICES_DO.idFromName(device));
+  }
+
+  async restore(sockets) {
+    try {
+      if (sockets.length !== 1) throw new Error();
+      const [socket] = sockets;
+      const {v, device, owner, seq, active} = socket.deserializeAttachment();
+      if (v !== 1 || active !== false || !Number.isSafeInteger(seq) || seq < 0 ||
+          seq >= Number.MAX_SAFE_INTEGER || typeof device !== "string" ||
+          !/^[a-z0-9-]{1,48}$/.test(device) || !this.owns(device)) throw new Error();
+      const row = credentials(this.env, device);
+      if (!row || owner !== await generation(device, row)) throw new Error();
+      this.attach(socket, {device, row, owner}, seq);
+    } catch {
+      this.socket = undefined;
+      for (const socket of sockets) closeSocket(socket);
+    }
+  }
+
+  checkpoint(active) {
+    if (this.ctx) this.socket.serializeAttachment({
+      v: 1, device: this.device, owner: this.owner, seq: this.seq, active
+    });
   }
 
   async fetch(req) {
-    const auth = await authorize(req, this.env);
+    const auth = await authorize(req, this.env, true);
     if (auth instanceof Response) return auth;
-    if (auth.agent) return this.upgrade(auth);
+    if (!this.owns(auth.device)) return empty(403);
+    if (auth.agent) {
+      auth.owner = await generation(auth.device, auth.row);
+      return this.upgrade(auth);
+    }
     const socket = this.socket;
     if (!socket) return empty(503);
     if (this.device !== auth.device || this.agent !== auth.row.agent || this.client !== auth.row.client) {
@@ -178,7 +254,7 @@ export class Device {
     }
     const wire = this.encode(id, rpc);
     if (!wire) return empty(413);
-    if (init) this.session = {id: crypto.randomUUID(), ids: new Map()};
+    if (init) this.session = {id: crypto.randomUUID(), ids: new Map(), initialSeq: this.seq};
     clearTimeout(this.timer);
     this.expires = Date.now() + this.idle;
     this.timer = setTimeout(() => this.reset(), this.idle);
@@ -197,46 +273,68 @@ export class Device {
 
   upgrade(auth) {
     const [client, server] = Object.values(new WebSocketPair());
-    server.accept();
-    this.attach(server, auth);
+    this.ctx.acceptWebSocket(server);
+    try {
+      this.attach(server, auth);
+    } catch {
+      this.detach(server);
+      return empty(503);
+    }
     return new Response(null, {status: 101, webSocket: client});
   }
 
-  attach(socket, {device, row}) {
+  attach(socket, {device, row, owner}, seq = 0) {
     if (this.socket) this.detach(this.socket);
     this.socket = socket;
     this.device = device;
     this.agent = row.agent;
     this.client = row.client;
-    this.seq = 0;
-    socket.addEventListener("close", () => this.detach(socket));
-    socket.addEventListener("error", () => this.detach(socket));
-    socket.addEventListener("message", event => {
-      if (socket !== this.socket) return;
-      const row = credentials(this.env, device);
-      if (row?.agent !== this.agent || row?.client !== this.client)
+    this.owner = owner;
+    this.seq = seq;
+    if (this.ctx) {
+      this.checkpoint(false);
+    } else {
+      // Node test bridge uses EventTarget, workerd dispatches directly.
+      socket.addEventListener("close", () => this.webSocketClose(socket));
+      socket.addEventListener("error", () => this.webSocketError(socket));
+      socket.addEventListener("message", event => this.webSocketMessage(socket, event.data));
+    }
+  }
+
+  webSocketClose(socket, code) {
+    if (socket === this.socket) this.detach(socket);
+    else if (code !== 1006) closeSocket(socket);
+  }
+
+  webSocketError(socket) {
+    this.detach(socket);
+  }
+
+  webSocketMessage(socket, data) {
+    if (socket !== this.socket) return;
+    const row = credentials(this.env, this.device);
+    if (row?.agent !== this.agent || row?.client !== this.client)
+      return this.detach(socket);
+    try {
+      if (typeof data !== "string" || data.length > MAX ||
+          bytes.encode(data).length > MAX) return this.detach(socket);
+      const {id, rpc} = parseWire(data);
+      const call = this.pending.get(id);
+      if (!call) return; // late reply
+      if (!object(rpc) || rpc.jsonrpc !== "2.0" || rpc.id !== id ||
+          ("result" in rpc) === ("error" in rpc) || "method" in rpc)
         return this.detach(socket);
-      try {
-        if (typeof event.data !== "string" || event.data.length > MAX ||
-            bytes.encode(event.data).length > MAX) return this.detach(socket);
-        const {id, rpc} = parseWire(event.data);
-        const call = this.pending.get(id);
-        if (!call) return; // late reply
-        if (!object(rpc) || rpc.jsonrpc !== "2.0" || rpc.id !== id ||
-            ("result" in rpc) === ("error" in rpc) || "method" in rpc)
-          return this.detach(socket);
-        const headers = {"Cache-Control": "no-store"};
-        rpc.id = call.original;
-        if (call.init && rpc.result) {
-          const v = rpc.result.protocolVersion;
-          if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return this.detach(socket);
-          this.session.version = v;
-          headers["Mcp-Session-Id"] = this.session.id;
-        }
-        this.finish(id, Response.json(rpc, {headers}));
-        if (call.init && !rpc.result) this.reset();
-      } catch { this.detach(socket); }
-    });
+      const headers = {"Cache-Control": "no-store"};
+      rpc.id = call.original;
+      if (call.init && rpc.result) {
+        const v = rpc.result.protocolVersion;
+        if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return this.detach(socket);
+        this.session.version = v;
+        headers["Mcp-Session-Id"] = this.session.id;
+      }
+      this.finish(id, Response.json(rpc, {headers}));
+      if (call.init && !rpc.result) this.reset();
+    } catch { this.detach(socket); }
   }
 
   finish(id, response) {
@@ -249,15 +347,18 @@ export class Device {
 
   encode(id, rpc) {
     try {
-      const wire = JSON.stringify({id, seq: this.seq + 1, rpc});
+      const wire = JSON.stringify({id, seq: this.seq + 1, owner: this.owner, rpc});
       if (bytes.encode(wire).length <= MAX) return wire;
     } catch { /* oversized or too deeply nested */ }
   }
 
   send(wire) {
     try {
+      if (!wire || !Number.isSafeInteger(this.seq + 1)) throw new Error();
+      if (this.session && this.seq === this.session.initialSeq) this.checkpoint(true);
       this.socket.send(wire);
       this.seq++;
+      if (!this.session) this.checkpoint(false);
       return true;
     } catch {
       this.detach(this.socket);
@@ -280,6 +381,6 @@ export class Device {
     if (socket !== this.socket || !socket) return;
     this.socket = undefined;
     this.reset();
-    try { socket.close(1000); } catch { /* already closed */ }
+    closeSocket(socket);
   }
 }

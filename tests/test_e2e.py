@@ -1,4 +1,5 @@
 """Full network exercise. Never uses stored credentials or external servers."""
+
 import asyncio
 import hashlib
 import json
@@ -21,15 +22,28 @@ ROOT = Path(__file__).resolve().parents[1]
 class System(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.agent, self.client = (secrets.token_urlsafe(32) for _ in range(2))
-        row = {k: hashlib.sha256(v.encode()).hexdigest()
-               for k, v in dict(client=self.client, agent=self.agent).items()}
+        row = {
+            k: hashlib.sha256(v.encode()).hexdigest()
+            for k, v in dict(client=self.client, agent=self.agent).items()
+        }
+        oauth = self._testMethodName == "test_oauth_resource"
+        if oauth:
+            del row["client"]
+            row["oauth"] = {"subject": "test-user", "clientId": "test-client"}
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         fixture = "workerd_fixture.py" if os.getenv("WORKERD") else "relay_fixture.py"
         self.proc = await asyncio.create_subprocess_exec(
-            sys.executable, str(ROOT / "tests" / fixture),
-            env={**os.environ, "WORKERD_TMP": tmp.name, "DEVICES": json.dumps({"demo": row})},
-            stdout=asyncio.subprocess.PIPE)
+            sys.executable,
+            str(ROOT / "tests" / fixture),
+            env={
+                **os.environ,
+                "GATEWAY_MOCK_OAUTH": self.client if oauth else "",
+                "WORKERD_TMP": tmp.name,
+                "DEVICES": json.dumps({"demo": row}),
+            },
+            stdout=asyncio.subprocess.PIPE,
+        )
         self.addAsyncCleanup(self.shutdown)
         port = int(await asyncio.wait_for(self.proc.stdout.readline(), 10))
         if os.getenv("WORKERD"):
@@ -40,18 +54,27 @@ class System(unittest.IsolatedAsyncioTestCase):
                     await writer.wait_closed()
                     break
                 except OSError:
-                    await asyncio.sleep(.05)
+                    await asyncio.sleep(0.05)
         self.tls = None
         if os.getenv("WORKERD"):
-            self.tls = ssl.create_default_context(cafile=str(Path(tmp.name) / "cert.pem"))
+            self.tls = ssl.create_default_context(
+                cafile=str(Path(tmp.name) / "cert.pem")
+            )
         scheme = "https" if self.tls else "http"
         self.origin = f"{scheme}://127.0.0.1:{port}"
         self.url = self.origin + "/v1/demo/mcp"
-        self.http = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.tls or True))
+        self.http = aiohttp.ClientSession(
+            connector=aiohttp.TCPConnector(ssl=self.tls or True)
+        )
         self.addAsyncCleanup(self.http.close)
         self.headers = {"Authorization": "Bearer " + self.client}
-        self.servers = {"demo": dict(command=sys.executable,
-            args=[str(ROOT / "tests/upstream_fixture.py")], tools={"echo": "allow"})}
+        self.servers = {
+            "demo": dict(
+                command=sys.executable,
+                args=[str(ROOT / "tests/upstream_fixture.py")],
+                tools={"echo": "allow"},
+            )
+        }
 
     async def shutdown(self):
         if self.proc.returncode is None:
@@ -61,10 +84,22 @@ class System(unittest.IsolatedAsyncioTestCase):
     async def start(self):
         self.stop = asyncio.Event()
         self.up = asyncio.Event()
+
         async def deny(*args):
             return False
-        self.runner = asyncio.create_task(run(self.origin, "demo", self.agent,
-            self.servers, deny, self.stop, lambda up: self.up.set() if up else self.up.clear(), tls=self.tls))
+
+        self.runner = asyncio.create_task(
+            run(
+                self.origin,
+                "demo",
+                self.agent,
+                self.servers,
+                deny,
+                self.stop,
+                lambda up: self.up.set() if up else self.up.clear(),
+                tls=self.tls,
+            )
+        )
         self.addAsyncCleanup(self.finish, self.stop, self.runner)
         await asyncio.wait_for(self.up.wait(), 8)
 
@@ -86,12 +121,19 @@ class System(unittest.IsolatedAsyncioTestCase):
                 return data
 
     async def handshake(self):
-        await self.rpc("initialize", 0, protocolVersion="2025-11-25", capabilities={},
-                       clientInfo=dict(name="test", version="1"))
+        await self.rpc(
+            "initialize",
+            0,
+            protocolVersion="2025-11-25",
+            capabilities={},
+            clientInfo=dict(name="test", version="1"),
+        )
         await self.rpc("notifications/initialized", status=202)
 
     async def echo(self, i):
-        data = await self.rpc("tools/call", i, name="demo__echo", arguments={"text": str(i)})
+        data = await self.rpc(
+            "tools/call", i, name="demo__echo", arguments={"text": str(i)}
+        )
         self.assertEqual(data["result"]["structuredContent"], {"text": str(i)})
 
     @unittest.skipUnless(os.getenv("WORKERD"), "requires local workerd TLS")
@@ -100,14 +142,32 @@ class System(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(aiohttp.ClientConnectorCertificateError):
                 await session.get(self.url)
 
+    @unittest.skipUnless(os.getenv("WORKERD"), "requires workerd mock introspection")
+    async def test_oauth_resource(self):
+        discovery = self.origin + "/.well-known/oauth-protected-resource/v1/demo/mcp"
+        async with self.http.post(self.url, json={}) as res:
+            self.assertEqual(res.status, 401)
+            self.assertIn(discovery, res.headers["WWW-Authenticate"])
+        async with self.http.get(discovery) as res:
+            self.assertEqual((await res.json())["resource"], self.url)
+        await self.start()
+        await probe(self.url, self.client, tls=self.tls)
+        await self.handshake()
+        self.headers["Authorization"] = "Bearer revoked"
+        await self.rpc("ping", 1, 401)
+        self.headers["Authorization"] = "Bearer " + self.client
+        await self.echo(2)
+
     async def test_sdk_reconnect(self):
         await self.rpc("ping", 0, 503)
         await self.start()
         await probe(self.url, self.client, tls=self.tls)
         # Replace the agent socket to force a real reconnect of the original.
         self.up.clear()
-        async with self.http.ws_connect(self.origin + "/v1/demo/agent",
-                headers={"Authorization": "Bearer " + self.agent}):
+        async with self.http.ws_connect(
+            self.origin + "/v1/demo/agent",
+            headers={"Authorization": "Bearer " + self.agent},
+        ):
             await asyncio.wait_for(self.up.wait(), 8)
         await probe(self.url, self.client, tls=self.tls)
         await self.finish(self.stop, self.runner)
@@ -125,14 +185,17 @@ class System(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(catalog["result"]["tools"]), 3)
         await self.rpc("tools/list", 1, 409)
         await asyncio.gather(*(self.echo(i) for i in range(2, 10)))
-        for i, tool in enumerate(("demo__hidden", "demo__disconnect", "demo__../echo"), 10):
+        for i, tool in enumerate(
+            ("demo__hidden", "demo__disconnect", "demo__../echo"), 10
+        ):
             self.assertIn("error", await self.rpc("tools/call", i, name=tool))
         resources = await self.rpc("resources/list", 13)
         uri = resources["result"]["resources"][0]["uri"]
         data = await self.rpc("resources/read", 14, uri=uri)
         self.assertEqual(data["result"]["contents"][0]["text"], "readme")
-        pending = asyncio.create_task(self.rpc("tools/call", 15, name="demo__wait",
-                                              arguments={"seconds": 20}))
+        pending = asyncio.create_task(
+            self.rpc("tools/call", 15, name="demo__wait", arguments={"seconds": 20})
+        )
         await asyncio.sleep(0.25)
         await self.rpc("notifications/cancelled", status=202, requestId=15)
         self.assertEqual((await asyncio.wait_for(pending, 3))["error"]["code"], -32800)

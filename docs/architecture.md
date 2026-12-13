@@ -3,7 +3,7 @@
 ## Request path
 
 1. A private operator creates separate random client and agent keys. The
-   self-managed relay receives their verifiers. The Python agent establishes
+   self-managed relay receives their verifiers or a pinned [OAuth principal](oauth.md) for the client. The Python agent establishes
    an outbound WSS connection to its exact paired origin and device.
 2. A client POSTs an authenticated initialize message to the HTTPS Worker.
    It validates the role and device before paying for object routing. One
@@ -24,8 +24,10 @@
    a reversible namespace. No agent key is sent to an upstream.
 5. Cancellation maps the client request ID to the corresponding agent task
    and then to the SDK call. DELETE, session expiry or disconnect ends the
-   manager. Old results cannot enter a new session. An HTTP service or files
-   may retain independent state. No queue survives a disconnect.
+   synchronous manager. [Explicit background calls](tasks.md) use separate
+   managers and a process-local store. The same principal can ask for
+   retained results after reinitialization. No queue is replayed. An HTTP
+   service or files may retain independent state.
 
 ## Compatibility choices
 
@@ -34,8 +36,8 @@ with JSON responses and 405 for optional GET streaming. The handshake also
 recognizes 2025-06-18 and 2025-03-26 for the common method subset. The
 gateway offers 2025-11-25 for unknown initialize versions. Only the 2025-11-25
 SDK path was exercised end to end. This is a tools/resources subset with
-pre-shared authorization. It does not implement MCP OAuth discovery, server
-requests, subscriptions, SSE replay, tasks or the full 2026 protocol.
+static or introspected authorization and optional 2025 tasks. It does not
+implement server requests, subscriptions, SSE replay or the full 2026 protocol.
 
 The [2026-07-28 changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
 remove session IDs and initialization. The pinned [Python SDK](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0)

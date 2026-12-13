@@ -42,3 +42,36 @@ credentials after resolving the cause. Rebuild an affected machine if the
 local account is compromised. Deployment propagation and ongoing operations
 can delay containment. See [relay operations](docs/relay.md) and
 [dependency review](docs/dependencies.md).
+
+## Genesis II review
+
+The review followed individual requests from public routing through the
+agent, approval, SDK and process boundaries. Tests use synthetic inputs.
+This internal review does not replace an independent external assessment.
+
+| Finding | Change and evidence | Remaining boundary |
+| --- | --- | --- |
+| A tool-name grant authorizes every argument | Optional closed, typed [contracts](docs/upstream.md) before dispatch and after startup. Negative checks in test_policy | Legacy string rules remain broad. No trust in schemas or annotations. |
+| Path or executable identity can change | Optional digest, Windows local .exe, link and hardlink checks, POSIX directory descriptors in native provider. Link-swap tests in test_native | Generic upstreams reopen path strings. Require private, stable directories and installation ACLs. |
+| Reuse of an operation ID across identities | Random task IDs, binding derived from device and credentials, owner switch cancels and clears, no PID fallback. Tests in test_tasks and worker.test | Compromised relay can forge the binding. Principal rotation may leave offline work running until local intervention or expiry. |
+| A socket reset can lose deduplication state | Hibernation stores only an idle checkpoint. Active or malformed restoration closes the link. No request queue replay. | No exactly-once guarantee. A new request ID can repeat an effect. |
+| Identity substitution via redirects, token reuse or spoofed headers | OAuth mode checks issuer, subject, client, audience, times and scope for each request. Reserved headers rejected and tokens stripped. Mock issuer and negative tests. | Trusted issuer and hosting operator see sensitive data. Token revocation cannot revoke already dispatched work. |
+| Arbitrary subprocess and desktop control expose approvals | Native children run fixed Python profiles with restricted environment and owned handles. One-use interactive challenge remains mandatory on ask. | A same-desktop controller or shell can read or act on the prompt. Block those tools or isolate the console on a separate trust boundary. |
+| Malicious responses and prompt injection | Bounded retained task data, numeric progress only, escaped confirmation, no automatic command extraction or result execution. | MCP content and media can contain instructions, secrets or deceptive metadata. No universal sanitization or upstream memory ceiling. |
+
+### Windows deployment review
+
+Use a separate non-admin service identity and restrictive ACLs on the
+checkout, vault, allowed data and executables. DPAPI protects that identity's
+stored key, not its active process. [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+can group descendants and impose memory, CPU and lifetime limits. A future
+launcher should assign a suspended process before resuming it, forbid
+breakaway where appropriate and test nested jobs and kill-on-close.
+Genesis II makes no Job Object containment claim. Use a dedicated VM or
+[Windows Sandbox](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/)
+with networking and mapped folders reviewed for untrusted workloads.
+A resource limit, ACL or directory check alone does not provide isolation.
+Do not give an upstream access to the account that approves it. Explicitly
+review forwarded arguments, result content and environment. The local CLI
+can display arguments in a private terminal and SDK content can contain
+private paths. Do not pass secrets as arguments.
