@@ -41,3 +41,7 @@
    upstream HTTP, resource quotas and client-specific content restrictions.
 4. Measure live idle billing and cold wake latency. Plan migration to the
    new MCP Tasks extension before upgrading the Python SDK major version.
+
+## Interpreter compatibility
+
+- [ ] Validate Windows CPython 3.13 x64 with additional reviewed wheel hashes and CI; retain Python 3.12 coverage.
