@@ -10,9 +10,17 @@
   Do not run unreviewed upstream binaries. Verify pin and hash changes on
   Windows and Linux. Review SDK internals when upgrading.
 * Run `python -m pip check`, `python -m unittest discover -v` and
-  `node --test relay/worker.test.mjs`. On Linux also exercise
+  `node --test relay/worker.test.mjs relay/oauth.test.mjs`. On Linux also exercise
   `bash tools/test-workerd.sh` after reviewing its download and checksum.
   Run `python tools/audit_lock.py` online. Update docs, security assumptions,
   roadmap and evidence for any behavior change.
 * Keep code, commits and operator docs in English. Report measured results,
   limitations and pending owner actions in Russian to the project owner.
+
+* Preserve the separation between synchronous sessions, background tasks
+  and provider handles. No automatic retries of ambiguous writes. Keep
+  provider fixtures isolated and never run the optional Desktop Commander
+  probe on a workstation. Review [its audit](docs/research/practical.md).
+* Test bearer and OAuth separately, including revocation and wrong principals.
+  Never retain payloads in Durable Object attachments. Verify the real
+  workerd path when modifying serialization, authorization or idle behavior.

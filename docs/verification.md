@@ -1,4 +1,6 @@
-# Genesis verification • 2026-12-13
+# Genesis 0.1 historical verification • 2026-12-13
+
+For current tests see [Genesis II](genesis-ii.md).
 
 Linux x64, CPython 3.12.16, SDK 1.30.0, aiohttp 3.14.5, Node 24.24.0.
 Run from the checkout in a new environment installed per README.

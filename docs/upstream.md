@@ -126,3 +126,46 @@ disables external schema retrieval during tool validation. The gateway adds
 a response hook to refuse even same-origin redirects and uses the typed call
 envelope without resolving upstream schemas. The manager suite also ran on
 1.30.0, including the private hooks, HTTP exchange and redirect refusal.
+
+## Genesis II argument policies
+
+An optional executable sha256 field takes 64 lowercase hex characters.
+It is checked before each stdio launch. It cannot pin scripts passed as
+arguments, imports, a process already running or a swapped file after
+validation. Keep installation directories protected. Windows stdio commands
+must be absolute local drive .exe paths. Legacy string rules remain valid.
+
+An object rule replaces a tool string. All listed arguments are required,
+no extras allowed. Check the upstream schema first. For a dedicated directory
+containing only releasable material, this example permits the operator to
+review a constrained read. Replace the root and executable paths locally.
+
+```json
+{
+  "read_file": {
+    "action": "ask",
+    "arguments": {
+      "path": {"under": "C:\\GatewayLab"},
+      "isUrl": {"values": [false]},
+      "offset": {"integer": [0, 1000]},
+      "length": {"integer": [1, 50]}
+    }
+  }
+}
+```
+
+* under checks an existing absolute path and every component under an
+  absolute root. pathsUnder applies that rule to each of 1–16 paths.
+  Constrained paths reject aliases, reparse points, symlinks, special files,
+  multiply linked regular files and nonportable components. No new targets.
+* values matches exact typed strings, safe integers or booleans. integer
+  uses inclusive bounds. maxBytes limits a UTF-8 string without NULs.
+  There are no general nested object rules or shell parsers.
+* These checks cannot constrain what an upstream does with data, paths or
+  recursive descendants. Rechecking after approval and startup narrows
+  the race window. Another local writer can still change the target.
+  Never expose privileged wrappers via an unrestricted rule.
+* Add a [background](tasks.md) list beside tools only for standalone calls.
+  For narrowly scoped text or child operations consider the optional
+  [native provider](native.md). Consult the [compatibility matrix](research/desktop-commander.md)
+  before enabling Desktop Commander. The lab version has open advisories.

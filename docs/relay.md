@@ -93,30 +93,54 @@ compromised credentials. Use a separate Worker and account for testing.
   The relay replaces request IDs with UUIDs, translates cancellation IDs,
   checks matching replies and restores client IDs. Timeout is 35 seconds
   (504, best-effort cancellation). Socket replacement, disconnect and
-  eviction invalidate all pending work and session state. A lost response
+  eviction invalidate synchronous requests and session state. A lost response
   leaves the operation's outcome uncertain. Never blindly retry writes.
   Session deduplication cannot prevent fresh calls by a bearer holder or
   a malicious relay.
-* [Standard WebSockets](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
-  keep routing state in memory. An idle connected object bills duration.
-  At 128 MiB, one always-connected device uses approximately 10,800 GB-s/day
-  of the documented 13,000 free daily GB-s, before other usage. Two may
-  exceed it. The 100,000 free daily object requests and Worker limits also
-  apply. Quota exhaustion may interrupt service. Recheck current terms.
-  The [compatibility date](https://developers.cloudflare.com/changelog/post/2026-10-01-pending-io-keep-alive/)
-  protects pending timers from idle eviction for up to 15 minutes. A reset
-  may still break the connection. Hibernation would require persisting
-  routing and replay state safely.
+
+## Hibernation and budget
+
+[Hibernation WebSockets](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
+use ctx.acceptWebSocket. An attachment contains version, device ID, a
+pairing digest, sequence number and an active bit. No payloads, bearer
+tokens, OAuth identity strings, results or pending RPC IDs go into the
+attachment. No database writes. One socket is accepted per device.
+The first send in a session marks the checkpoint active before forwarding.
+The idle timer and pending response timers keep the object busy. DELETE or
+five minutes idle releases the session and checkpoints after sending reset.
+A restored object accepts exactly one sessionless socket with matching
+device, namespace, sequence and current binding. Ambiguous, revoked or
+active checkpoints disconnect. The agent must reconnect. No automatic
+request retries. [Background records](tasks.md) remain on the agent only.
+
+Using [Cloudflare pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+reviewed 2026-12-13, Free offers 13,000 GB-s and 100,000 object requests
+per day. Compute at 128 MiB is approximately active seconds × 0.125 per
+object. Continuous activity consumes 10,800 GB-s/day. A device with twelve
+separate five-minute sessions, each followed by the entire five-minute
+idle timeout, would account for about 900 GB-s/day plus setup and other
+activity. Explicit DELETE at the end of each could reduce that to about
+450. Idle eligibility matters more than the number of connected sockets.
+Estimates exclude retries, other workloads and changes to pricing.
+
+Allow one object request per HTTP call or upgrade plus roughly one per
+20 incoming WebSocket data messages. Outbound messages and protocol pings
+are exempt from that message count. Polling once per second all day is
+86,400 HTTP calls plus roughly 4,320 reply equivalents before other work.
+Workers request limits, issuer rate limits and CPU quotas apply separately.
+Use slower polls and close idle sessions. No production billing was observed.
+Optional [OAuth setup](oauth.md) changes the client verifier and requires
+an additional Worker secret. Static bearer provisioning remains the default.
 
 ## What local tests cover
 
-Run `node --test relay/worker.test.mjs` with Node 24. The Python integration
+Run `node --test relay/worker.test.mjs relay/oauth.test.mjs` with Node 24. The Python integration
 suite uses `tests/relay_fixture.py` and `relay/local.mjs` with synthetic keys,
 loopback sockets and pipes to exercise the same JS authorization, session,
 routing and response code. This substitutes the object directory and
 WebSocket upgrade. It does not validate Cloudflare deployment, TLS, billing,
 runtime scheduling, edge limits or availability. Never expose the fixture.
 
-The additional [native workerd test](verification.md) exercises the actual
+The additional [native workerd test](genesis-ii.md) exercises the actual
 WebSocketPair, Durable Object namespace and Worker module under local TLS.
 Its in-memory storage and temporary certificate are test-only.

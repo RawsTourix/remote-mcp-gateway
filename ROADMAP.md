@@ -1,6 +1,6 @@
 # Roadmap
 
-## Genesis 0.1 • review candidate
+## Genesis 0.1 • merged
 
 - [x] Local SDK manager with isolated transport lifetimes, policy-filtered
   tools and resources, cancellations and supervised reconnect.
@@ -9,6 +9,16 @@
 - [x] Worker, Durable Object, synthetic stdio and HTTP upstreams, real runtime
   loopback TLS, pinned dependencies and Windows/Linux workflow.
 - [x] Demo, client templates and operator guides.
+
+## Genesis II • review candidate
+
+- [x] [33-tool inventory](docs/research/desktop-commander.md) and Linux
+  compatibility runs across 24 local names. Keep affected npm tree isolated.
+- [x] [2025 task profile](docs/tasks.md) with local bounded retention,
+  progress, controlled rejoin, cancellation and large-result reads.
+- [x] [Native provider](docs/native.md), argument contracts and launch pins.
+- [x] Idle WebSocket restoration, OAuth protected resource, mock issuer
+  and [TLS verification](docs/genesis-ii.md).
 
 ## Release checks requiring an owner
 
@@ -25,9 +35,9 @@
 
 1. Add an independently tested stateless 2026-07-28 profile with bounded
    replay state and explicit isolation, preserving compatibility with 1.x.
-2. Evaluate an external standards-based OAuth provider for ChatGPT. Require
+2. Verify live issuer interoperability and authorization code flow. Require
    audience, scopes, per-user routing and revocation before multi-user use.
 3. Evaluate Windows job limits and separate process identities, authenticated
    upstream HTTP, resource quotas and client-specific content restrictions.
-4. Measure idle costs before considering Durable Object hibernation. Preserve
-   fail-closed session invalidation through restarts.
+4. Measure live idle billing and cold wake latency. Plan migration to the
+   new MCP Tasks extension before upgrading the Python SDK major version.
