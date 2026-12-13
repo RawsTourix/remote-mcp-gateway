@@ -1,0 +1,6 @@
+[mcp_servers.remote_gateway]
+url = "https://gateway.example.org/v1/demo/mcp"
+bearer_token_env_var = "GATEWAY_CLIENT_TOKEN"
+enabled_tools = ["demo__echo"]
+startup_timeout_sec = 20
+tool_timeout_sec = 40

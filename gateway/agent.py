@@ -1,0 +1,194 @@
+"""Outbound-only connector. One transport generation owns one set of tasks."""
+import asyncio
+import json
+import random
+import re
+from contextlib import AsyncExitStack
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import aiohttp
+
+from .manager import Manager
+
+LIMIT = 1024 * 1024
+VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+METHODS = {"tools/list", "tools/call", "resources/list", "resources/read", "ping"}
+
+
+def error(code, message):
+    return {"error": {"code": code, "message": message}}
+
+
+def initialize(params):
+    version = params.get("protocolVersion")
+    info = params.get("clientInfo")
+    if (not isinstance(version, str) or not isinstance(info, dict)
+            or not all(isinstance(info.get(k), str) for k in ("name", "version"))
+            or not isinstance(params.get("capabilities"), dict)):
+        return error(-32602, "Invalid initialization")
+    return {"result": {
+        "protocolVersion": version if version in VERSIONS else VERSIONS[0],
+        "serverInfo": {"name": "remote-mcp-gateway", "version": "0.1.0"},
+        "capabilities": {"tools": {}, "resources": {}},
+    }}
+
+
+def encode(key, payload):
+    def serialize(obj):
+        return json.dumps({"id": key, "rpc": {"id": key, "jsonrpc": "2.0", **obj}},
+                          ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+    try:
+        wire = serialize(payload)
+        if len(wire.encode()) <= LIMIT:
+            return wire
+    except (ValueError, TypeError, RecursionError):
+        pass
+    return serialize(error(-32002, "Invalid or oversized result"))
+
+
+async def serve(ws, servers, approve):
+    """Sequence gaps or malformed control frames invalidate the whole socket."""
+    seq = 0
+    tasks = {}
+    initialized = False
+    manager = None
+    stack = AsyncExitStack()
+
+    async def reset():
+        nonlocal initialized, manager
+        pending = list(tasks.values())
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        tasks.clear()
+        await stack.aclose()
+        manager = None
+        initialized = False
+
+    async def execute(key, method, params):
+        try:
+            async with asyncio.timeout(31):
+                payload = {"result": await manager.dispatch(method, params)}
+        except asyncio.CancelledError:
+            payload = error(-32800, "Cancelled")
+        except TimeoutError:
+            payload = error(-32001, "Deadline exceeded")
+        except ValueError:
+            payload = error(-32602, "Invalid or denied")
+        except Exception:
+            payload = error(-32603, "Upstream unavailable")
+        try:
+            async with asyncio.timeout(2):
+                await ws.send_str(encode(key, payload))
+        except Exception:
+            await ws.close()
+
+    def finished(task, key):
+        tasks.pop(key, None)
+        if not task.cancelled():
+            task.exception()
+
+    try:
+        async for msg in ws:
+            if msg.type != aiohttp.WSMsgType.TEXT:
+                break
+            frame = json.loads(msg.data)
+            seq += 1
+            key, rpc = frame["id"], frame["rpc"]
+            method = rpc["method"]
+            params = rpc.get("params", {})
+            if (type(frame["seq"]) is not int or frame["seq"] != seq
+                    or str(UUID(key)) != key or key in tasks or rpc.get("jsonrpc") != "2.0"
+                    or not isinstance(params, dict) or not isinstance(method, str)):
+                break
+            if "id" not in rpc:
+                if method == "gateway/reset":
+                    await reset()
+                elif method == "notifications/initialized" and manager is not None:
+                    initialized = True
+                elif method == "notifications/cancelled":
+                    if job := tasks.get(params.get("requestId")):
+                        job.cancel()
+                else:
+                    break
+                continue
+            if rpc["id"] != key:
+                break
+            if method == "initialize" and manager is None:
+                payload = initialize(params)
+                if "result" in payload:
+                    manager = await stack.enter_async_context(Manager(servers, approve))
+            elif not initialized and method != "ping":
+                payload = error(-32600, "Session not initialized")
+            elif method not in METHODS:
+                payload = error(-32601, "Method not found")
+            elif len(tasks) >= 8:
+                payload = error(-32000, "Busy")
+            else:
+                task = tasks[key] = asyncio.create_task(execute(key, method, params))
+                task.add_done_callback(lambda t, k=key: finished(t, k))
+                # Enter cancellation handler even when two frames arrive together.
+                await asyncio.sleep(0)
+                continue
+            await ws.send_str(encode(key, payload))
+    finally:
+        await reset()
+
+
+async def reject_redirect(*args):
+    raise ValueError("Relay redirects prohibited")
+
+
+async def run(origin, device, agent_token, servers, approve, stop_event, on_connection=None, *, tls=None):
+    parsed = urlsplit(origin)
+    if (not parsed.hostname or parsed.username is not None or parsed.path or parsed.query
+            or parsed.fragment or (parsed.scheme != "https" and
+            not (parsed.scheme == "http" and parsed.hostname == "127.0.0.1"))
+            or not re.fullmatch("[a-z0-9-]{1,48}", device)):
+        raise ValueError("Invalid relay")
+    Manager(servers, approve)  # validate before any connection
+    trace = aiohttp.TraceConfig()
+    trace.on_request_redirect.append(reject_redirect)
+    url = f"{origin}/v1/{device}/agent"
+    headers = {"Authorization": "Bearer " + agent_token}
+    delay = 1
+    async with aiohttp.ClientSession(trace_configs=[trace], trust_env=False,
+                                     cookie_jar=aiohttp.DummyCookieJar()) as client:
+        while not stop_event.is_set():
+            started = asyncio.get_running_loop().time()
+            try:
+                async with asyncio.timeout(12):
+                    ws = await client.ws_connect(url, headers=headers, heartbeat=25, ssl=tls or True,
+                        timeout=aiohttp.ClientWSTimeout(ws_close=2), max_msg_size=LIMIT + 1)
+                async with ws:
+                    if stop_event.is_set():
+                        return
+                    if on_connection:
+                        on_connection(True)
+                    print("Relay connected", flush=True)
+                    task = asyncio.create_task(serve(ws, servers, approve))
+                    stop = asyncio.create_task(stop_event.wait())
+                    try:
+                        await asyncio.wait((task, stop), return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        stop.cancel()
+                        if on_connection:
+                            on_connection(False)
+                        if not task.done():
+                            await ws.close()
+                        await asyncio.gather(task, stop, return_exceptions=True)
+            except aiohttp.WSServerHandshakeError as exc:
+                if exc.status in (401, 403):
+                    raise PermissionError("Pairing rejected") from None
+            except (aiohttp.ClientError, OSError, TimeoutError):
+                pass
+            if asyncio.get_running_loop().time() - started > 60:
+                delay = 1
+            if not stop_event.is_set():
+                print("Relay disconnected. Retrying.", flush=True)
+                try:
+                    await asyncio.wait_for(stop_event.wait(), random.uniform(delay / 2, delay))
+                except TimeoutError:
+                    delay = min(delay * 2, 30)

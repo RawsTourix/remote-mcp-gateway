@@ -1,0 +1,19 @@
+{
+  "inputs": [
+    {
+      "id": "gateway-client",
+      "type": "promptString",
+      "description": "Remote Gateway client token",
+      "password": true
+    }
+  ],
+  "servers": {
+    "remote-gateway": {
+      "type": "http",
+      "url": "https://gateway.example.org/v1/demo/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:gateway-client}"
+      }
+    }
+  }
+}
