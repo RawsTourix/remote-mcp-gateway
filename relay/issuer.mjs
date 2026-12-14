@@ -1,4 +1,4 @@
-// Single confidential client, owner and resource per issuer. Never enable
+// Single predefined or pinned public client, owner and resource per issuer. Never enable
 // public registration or send bearer credentials to another origin.
 const scope = "gateway:access";
 // Only the documented stable OpenAI client, never a request-supplied URL.
