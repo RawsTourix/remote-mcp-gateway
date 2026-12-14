@@ -1,6 +1,10 @@
 // Single confidential client, owner and resource per issuer. Never enable
 // public registration or send bearer credentials to another origin.
 const scope = "gateway:access";
+// Only the documented stable OpenAI client, never a request-supplied URL.
+const chatgptClient = "https://chatgpt.com/oauth/client.json";
+const chatgptRedirect = "https://chatgpt.com/connector_platform_oauth_redirect";
+const cimdMode = "chatgpt-cimd";
 const discovery = "/.well-known/oauth-authorization-server";
 const paths = [discovery, "/authorize", "/consent", "/token", "/revoke", "/owner/code", "/owner/revoke"];
 const headers = {"Cache-Control":"no-store", "Pragma":"no-cache", "Referrer-Policy":"no-referrer",
@@ -24,8 +28,12 @@ export function profile(env) {
   if(rows.length!==1) throw Error();
   const [device,{builtin:c, agent}] = rows[0];
   const callback = new URL(c.redirectUri);
-  if(!/^[a-z0-9-]{1,48}$/.test(device) || !/^[\w-]{24,80}$/.test(c.clientId) ||
-     ![agent,c.secretHash].every(x=>/^[a-f0-9]{64}$/.test(x)) || agent===c.secretHash ||
+  const cimd = c.clientMode === cimdMode;
+  if(cimd ? (c.clientId!==chatgptClient || c.redirectUri!==chatgptRedirect ||
+      Object.hasOwn(c,"secretHash")) :
+      (Object.hasOwn(c,"clientMode") || !/^[\w-]{24,80}$/.test(c.clientId) ||
+       !/^[a-f0-9]{64}$/.test(c.secretHash) || agent===c.secretHash)) throw Error();
+  if(!/^[a-z0-9-]{1,48}$/.test(device) || !/^[a-f0-9]{64}$/.test(agent) ||
      new URL(c.origin).origin!==c.origin || !c.origin.startsWith("https://") ||
      callback.protocol!=="https:" || callback.href!==c.redirectUri || /[@#\\]/.test(c.redirectUri) ||
      ["state","code","error","iss"].some(k=>callback.searchParams.has(k))) throw Error();
@@ -41,8 +49,9 @@ export async function serveIssuer(req,env,credentials) {
     issuer:c.origin, authorization_endpoint:c.origin+"/authorize", token_endpoint:c.origin+"/token",
     revocation_endpoint:c.origin+"/revoke", response_types_supported:["code"],
     grant_types_supported:["authorization_code","refresh_token"], scopes_supported:[scope],
-    token_endpoint_auth_methods_supported:["client_secret_basic"],
-    revocation_endpoint_auth_methods_supported:["client_secret_basic"],
+    ...(c.clientMode===cimdMode ? {client_id_metadata_document_supported:true} : {}),
+    token_endpoint_auth_methods_supported:[c.clientMode===cimdMode?"none":"client_secret_basic"],
+    revocation_endpoint_auth_methods_supported:[c.clientMode===cimdMode?"none":"client_secret_basic"],
     code_challenge_methods_supported:["S256"], authorization_response_iss_parameter_supported:true
   });
   try { return await env.AUTH_DO.getByName(c.device).fetch(req); }
@@ -63,6 +72,40 @@ export async function checkAccess(env,c,token) {
   return fail("invalid_token",401,{"WWW-Authenticate":challenge+(token?', error="invalid_token"':'')});
 }
 
+// Validate the pinned document over HTTPS, with no redirects, cookies or
+// credentials. Bound bytes and duration; no arbitrary client URL resolution.
+async function validateChatGPTMetadata() {
+  const signal=AbortSignal.timeout(4000);
+  const r=await fetch(chatgptClient,{redirect:"manual",signal,
+    headers:{Accept:"application/json","Cache-Control":"no-store"}});
+  if(r.status!==200 || !r.body ||
+      !/^application\/json(?:;|$)/i.test(r.headers.get("Content-Type")||"")) {
+    await r.body?.cancel(); throw Error("metadata unavailable");
+  }
+  const reader=r.body.getReader(), bytes=new Uint8Array(32768);
+  let n=0;
+  try {
+    for(;;) {
+      const {done,value}=await reader.read();
+      if(done) break;
+      if(n+value.length>bytes.length) {await reader.cancel(); throw Error("metadata size");}
+      bytes.set(value,n); n+=value.length;
+    }
+  } finally {reader.releaseLock();}
+  const doc=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,n)));
+  const methods=doc.token_endpoint_auth_methods_supported ??
+    [doc.token_endpoint_auth_method];
+  if(doc.client_id!==chatgptClient || typeof doc.client_name!=="string" || !doc.client_name ||
+      !Array.isArray(doc.redirect_uris) || !doc.redirect_uris.includes(chatgptRedirect) ||
+      !Array.isArray(methods) || !methods.includes("none") ||
+      (doc.grant_types!==undefined && (!Array.isArray(doc.grant_types) ||
+        !doc.grant_types.includes("authorization_code"))) ||
+      (doc.response_types!==undefined && (!Array.isArray(doc.response_types) ||
+        !doc.response_types.includes("code")))) throw Error("metadata mismatch");
+}
+function authorizationError(description) {
+  return reply({error:"invalid_request",error_description:description},400);
+}
 async function parse(req,url) {
   let fields;
   if(url.pathname==="/authorize" && req.method==="GET" && url.search.length<=4096) fields=url.searchParams;
@@ -114,6 +157,21 @@ Enter request ID <strong>${request}</strong> there. Never share your approval co
 export class Authorization {
   constructor(ctx,env) { this.ctx=ctx; this.config=profile(env); }
 
+  // Coalesce concurrent lookups and briefly cache success/failure to bound
+  // outbound discovery traffic. A failed refresh never falls back to stale
+  // metadata. This is metadata caching, not access-token caching.
+  async validateMetadata() {
+    if(this.metadataUntil>Date.now()) return this.metadataOK;
+    if(!this.metadataPending) {
+      this.metadataPending=validateChatGPTMetadata().then(()=>true,()=>false).then(ok=>{
+        this.metadataOK=ok;
+        this.metadataUntil=Date.now()+(ok?60000:10000);
+        return ok;
+      }).finally(()=>{this.metadataPending=undefined;});
+    }
+    return this.metadataPending;
+  }
+
   async alarm() {
     await this.ctx.blockConcurrencyWhile(async()=>{
       const db=this.ctx.storage;
@@ -143,7 +201,13 @@ export class Authorization {
       // /check is reachable only via the private binding. Consume network
       // bodies outside the critical section so a slow POST cannot hold it.
       const fields=path==="/check"?{}:await parse(req,url);
-      if(!fields || (path==="/consent" && req.headers.get("Origin")!==c.origin)) return fail();
+      if(!fields || (path==="/consent" && req.headers.get("Origin")!==c.origin))
+        return authorizationError("Invalid request encoding or origin.");
+      // Network I/O stays outside the serialized storage transition.
+      if(path==="/authorize" && c.clientMode===cimdMode &&
+          fields.client_id===c.clientId && fields.redirect_uri===c.redirectUri &&
+          !(await this.validateMetadata())) return reply({error:"temporarily_unavailable",
+            error_description:"ChatGPT client metadata could not be verified."},503);
       const key=await hash(JSON.stringify(c));
       return await this.ctx.blockConcurrencyWhile(async()=>{
         const db=this.ctx.storage;
@@ -172,9 +236,12 @@ export class Authorization {
   async process(path,f,auth,cookies,s,now) {
     const c=this.config;
     if(path==="/authorize") {
-      if(f.response_type!=="code" || f.client_id!==c.clientId || f.redirect_uri!==c.redirectUri ||
-         !/^[!-~]{1,512}$/.test(f.state||"") || f.code_challenge_method!=="S256" ||
-         !/^[\w-]{43}$/.test(f.code_challenge||"") || f.request || f.request_uri) return fail();
+      if(f.client_id!==c.clientId) return authorizationError("OAuth client does not match the configured registration.");
+      if(f.redirect_uri!==c.redirectUri) return authorizationError("OAuth redirect URI does not match the registered callback.");
+      if(f.response_type!=="code" || !/^[!-~]{1,512}$/.test(f.state||"") ||
+         f.request || f.request_uri) return authorizationError("Authorization code flow and state are required.");
+      if(f.code_challenge_method!=="S256" || !/^[\w-]{43}$/.test(f.code_challenge||""))
+        return authorizationError("PKCE S256 is required.");
       if(f.resource!==c.resource) return fail("invalid_target");
       if(f.scope!==scope) return fail("invalid_scope");
       if(s.pending.length>=24) return fail("temporarily_unavailable",429);
@@ -215,11 +282,20 @@ export class Authorization {
       return new Response(null,{status:303,headers:{...headers,Location:dest.href,
         "Set-Cookie":"__Host-gateway=; Secure; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"}});
     }
-    let basic="";
-    try { if(/^Basic /i.test(auth)) basic=atob(auth.slice(6)); } catch { /* reject */ }
-    if(!basic.startsWith(c.clientId+":") || !same(c.secretHash,await hash(basic.slice(c.clientId.length+1))))
-      return fail("invalid_client",401,{"WWW-Authenticate":'Basic realm="gateway"'});
-    if(f.client_secret!==undefined || (f.client_id!==undefined && f.client_id!==c.clientId)) return fail();
+    if(c.clientMode===cimdMode) {
+      // Public-client mode, not anonymous authorization: code/refresh
+      // possession, S256 and owner consent remain required. No claim of
+      // cryptographic authentication of the OpenAI application.
+      if(auth || f.client_id!==c.clientId || f.client_secret!==undefined ||
+          f.client_assertion!==undefined || f.client_assertion_type!==undefined)
+        return fail("invalid_client",401);
+    } else {
+      let basic="";
+      try { if(/^Basic /i.test(auth)) basic=atob(auth.slice(6)); } catch { /* reject */ }
+      if(!basic.startsWith(c.clientId+":") || !same(c.secretHash,await hash(basic.slice(c.clientId.length+1))))
+        return fail("invalid_client",401,{"WWW-Authenticate":'Basic realm="gateway"'});
+      if(f.client_secret!==undefined || (f.client_id!==undefined && f.client_id!==c.clientId)) return fail();
+    }
     let g=s.grant;
     if(path==="/revoke") {
       if(!f.token) return fail();

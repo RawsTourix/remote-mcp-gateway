@@ -5,6 +5,9 @@ import contextlib
 from io import StringIO
 import json
 import os
+import subprocess
+import sys
+import time
 from pathlib import Path
 import tempfile
 import tomllib
@@ -90,6 +93,25 @@ class Deployment(unittest.TestCase):
             self.assertNotIn(value, str(self.invoke.call_args_list))
             self.assertNotIn(value, self.output.getvalue())
         self.assertNotIn("synthetic-cloud-credential", self.output.getvalue())
+
+    def test_cimd_prepare_apply_without_manual_registration(self):
+        self.args.cimd = True
+        self.args.callback = None
+        with patch("builtins.input", side_effect=AssertionError("No callback prompt")):
+            self.prepare()
+        self.assertFalse((self.home / "oauth.bin").exists())
+        rows = json.loads((self.home / "devices.json").read_bytes())
+        registration = rows["office"]["builtin"]
+        self.assertEqual(registration["clientMode"], deploy.connect.CIMD_MODE)
+        self.assertEqual(registration["clientId"], deploy.connect.CHATGPT_CLIENT)
+        self.assertEqual(registration["redirectUri"], deploy.connect.CHATGPT_CALLBACK)
+        self.assertNotIn("secretHash", registration)
+        with patch.object(deploy, "verify") as verify:
+            self.apply()
+            verify.assert_called_once_with(cli.read_config(self.home), cimd=True)
+        uploaded = json.loads(json.loads(self.invoke.call_args.kwargs["data"])["DEVICES"])
+        self.assertEqual(uploaded, rows)
+        self.assertEqual([call.args[0] for call in self.api.call_args_list], ["GET", "GET", "POST"])
 
     def test_existing_home_preserved_and_cancel(self):
         self.prepare()
@@ -182,3 +204,36 @@ class Deployment(unittest.TestCase):
                 self.assertTrue(package["resolved"].startswith("https://registry.npmjs.org/"))
         for name, version in packages[""]["dependencies"].items():
             self.assertEqual(packages["node_modules/" + name]["version"], version)
+
+
+class DeploymentProgress(unittest.TestCase):
+    def test_heartbeat_and_private_output(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(StringIO()) as out:
+            with patch.object(deploy, "PROGRESS_INTERVAL", 0.02):
+                result = deploy.run(
+                    [sys.executable, "-c",
+                     "import sys,time; time.sleep(.2); print('private-token'); "
+                     "print('private-stderr', file=sys.stderr)"],
+                    tmp, progress="Synthetic stage")
+            self.assertEqual(result, b"private-token")
+            self.assertIn("Synthetic stage: still working", out.getvalue())
+            self.assertIn("Synthetic stage: done", out.getvalue())
+            self.assertNotIn("private-token", out.getvalue())
+            self.assertNotIn("private-stderr", out.getvalue())
+            finished = out.getvalue()
+            time.sleep(.05)
+            self.assertEqual(out.getvalue(), finished)
+
+    def test_timeout_and_failure_are_sanitized(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(StringIO()) as out:
+            with patch.object(deploy.subprocess, "run", side_effect=subprocess.TimeoutExpired(
+                    ["private-argument"], 240, output=b"private-output")):
+                with self.assertRaisesRegex(deploy.Failure, "Synthetic stage timed out") as error:
+                    deploy.run(["private-argument"], tmp, progress="Synthetic stage")
+                self.assertNotIn("private-argument", str(error.exception))
+            with patch.object(deploy.subprocess, "run", return_value=Mock(
+                    returncode=42, stdout=b"private-output")):
+                with self.assertRaisesRegex(deploy.Failure, r"Synthetic stage failed \(exit 42\)"):
+                    deploy.run(["private-argument"], tmp, progress="Synthetic stage")
+            self.assertNotIn("private", out.getvalue())
+            self.assertNotIn(": done", out.getvalue())

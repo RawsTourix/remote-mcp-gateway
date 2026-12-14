@@ -97,3 +97,13 @@ sensitive. Never paste a callback response, OAuth code, client secret or
 diagnostic network trace in chat. Denial of service and phishing remain
 possible. This limited OAuth implementation needs independent review before
 enabling sensitive tools. No independent certification is claimed.
+
+## Restricted CIMD trial
+
+The alternative ChatGPT public-client mode has no client secret. It does not
+authenticate the client application cryptographically. Only a fixed HTTPS
+metadata document and exact stable callback are accepted; no generic
+outbound URL fetch is introduced. Owner proof, PKCE, exact resource, token
+rotation and local deny-by-default policy remain mandatory. Use only
+synthetic echo until independent review and live client verification.
+Metadata availability and public authorization traffic can consume quotas.

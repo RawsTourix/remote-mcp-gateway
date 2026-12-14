@@ -6,7 +6,31 @@ Cloudflare account. Python connects outbound over WSS. No inbound port
 or VPS is required. Cloudflare can see plaintext and usage limits apply.
 Start with echo only. [Read the security boundaries](SECURITY.md).
 
-## Windows quick start
+## Simplified ChatGPT setup (review candidate)
+
+From a trusted checkout with Python 3.12/3.13 x64 and Node.js 22.19+ (24 LTS
+recommended), run:
+
+```powershell
+.\setup.cmd
+```
+
+This installs the locked local environment, reuses the isolated Cloudflare
+login (opens a browser if absent), prepares a new echo-only profile, asks
+for explicit CREATE confirmation, publishes and verifies metadata, then
+starts the agent. Default profile: `$HOME\.remote-mcp-chatgpt`.
+Existing profiles and Workers are never overwritten. In ChatGPT add the
+printed MCP URL using OAuth and **Client ID Metadata Document (CIMD)**.
+No secret, callback, manual endpoints or client registration to copy.
+When a consent page appears, use a separate private terminal:
+```powershell
+.\gateway.cmd connect approve --home "$HOME\.remote-mcp-chatgpt"
+```
+Only approve your own request ID on the initiating browser. Test echo only.
+See [simplified setup and limits](docs/chatgpt.md#simplified-cimd-setup).
+Real ChatGPT linking remains an owner acceptance test.
+
+## Windows quick start — legacy predefined client
 
 Use an ordinary PowerShell terminal in a trusted checkout. Install standard
 CPython 3.12 or 3.13 x64 and Node.js 24 LTS with npm. Check that your

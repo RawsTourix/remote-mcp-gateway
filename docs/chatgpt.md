@@ -168,3 +168,33 @@ gateway, configure OAuth or grant permissions.
   missing UI, failed OAuth, failed initialization and unavailable tools.
   [OpenAI's test guide](https://developers.openai.com/plugins/deploy/connect-chatgpt)
   also covers separate server and installed plugin evaluation.
+
+## Simplified CIMD setup
+
+Use `.\setup.cmd` in the trusted Windows
+checkout. Existing manual setup is retained for other clients. The default
+new profile is `$HOME\.remote-mcp-chatgpt`. Override it with
+`.\setup.cmd --home "C:\path\to\new-profile" --device my-pc`.
+The command installs, prepares, requests explicit CREATE confirmation,
+publishes, checks discovery and starts the echo-only agent. It reuses the
+isolated deployment login when present; if expired, run deploy login.
+Do not overwrite an old profile. If interrupted after preparation, review
+the local plan and use deploy apply; if publication was attempted, use
+deploy verify and inspect the account, never retry an ambiguous write.
+
+In ChatGPT, add the printed full MCP URL, select OAuth and CIMD. Retry
+discovery once if necessary. The stable client document and callback are
+defined in the [OpenAI authentication guide](https://developers.openai.com/plugins/build/auth#redirect-url).
+The new mode advertises issuer identification and CIMD with public-client
+token exchange (`none`). No Client Secret or callback input is required.
+If the client does not offer CIMD or selects a different callback, stop.
+Do not use anonymous mode. For a new authorization, use
+`.\gateway.cmd connect approve --home "$HOME\.remote-mcp-chatgpt"`
+in another private terminal, match the browser request ID and enter the
+one-time proof. Verify the tool invocation, not merely the chat response.
+Restart later with `.\gateway.cmd --home "$HOME\.remote-mcp-chatgpt" run`.
+
+Public-client mode does not cryptographically authenticate ChatGPT itself;
+owner proof, exact callback, S256, token lifetime, revocation and local
+policy still apply. This is not multi-user enrollment. Keep the trial
+echo-only pending independent security review and a successful live link.

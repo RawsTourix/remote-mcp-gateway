@@ -6,11 +6,19 @@ import worker,{Authorization} from "./worker.mjs";
 const hash=(s,encoding="hex")=>createHash("sha256").update(s).digest(encoding);
 const random=()=>randomBytes(32).toString("base64url");
 
-function fixture() {
-  const client=random(), agent=random(), clientId=random(), verifier=random();
+const cimdClient="https://chatgpt.com/oauth/client.json";
+const cimdRedirect="https://chatgpt.com/connector_platform_oauth_redirect";
+const clientMetadata={client_id:cimdClient,client_name:"ChatGPT",redirect_uris:[cimdRedirect],
+  token_endpoint_auth_methods_supported:["none","private_key_jwt"],
+  token_endpoint_auth_method:"private_key_jwt",grant_types:["authorization_code","refresh_token"],
+  response_types:["code"]};
+
+function fixture(cimd=false) {
+  const client=random(), agent=random(), clientId=cimd?cimdClient:random(), verifier=random();
   const origin="https://example.invalid", resource=origin+"/v1/pc/mcp";
-  const redirect="https://client.invalid/callback";
-  const builtin={clientId,origin,redirectUri:redirect,secretHash:hash(client)};
+  const redirect=cimd?cimdRedirect:"https://client.invalid/callback";
+  const builtin=cimd?{clientId,origin,redirectUri:redirect,clientMode:"chatgpt-cimd"}:
+    {clientId,origin,redirectUri:redirect,secretHash:hash(client)};
   const rows={pc:{agent:hash(agent),builtin},other:{agent:hash(random()),client:hash(random())}};
   const env={DEVICES:JSON.stringify(rows)};
   const store=new Map();
@@ -25,7 +33,7 @@ function fixture() {
     return {fetch:(url,init)=>service.fetch(new Request(url,init))};
   }};
   const request=(path,init)=>worker.fetch(new Request(origin+path,init),env);
-  const basic="Basic "+btoa(clientId+":"+client);
+  const basic=cimd?"":"Basic "+btoa(clientId+":"+client);
   const owner="Bearer "+agent;
   const post=(path,fields,auth=basic,extra={})=>request(path,{method:"POST",
     body:new URLSearchParams(fields),headers:{Authorization:auth,...extra}});
@@ -51,7 +59,7 @@ function fixture() {
     assert.equal(url.searchParams.get("iss"),origin);
     assert.equal(url.searchParams.get("state"),parameters.state);
     return {grant_type:"authorization_code",resource,redirect_uri:redirect,
-      code:url.searchParams.get("code"),code_verifier:verifier};
+      ...(cimd?{client_id:clientId}:{}),code:url.searchParams.get("code"),code_verifier:verifier};
   }
   const check=(token,device="pc")=>request("/v1/"+device+"/mcp",{headers:{Authorization:"Bearer "+token}});
   return {post,request,check,ctx,start,browser,code,owner,resource,service,store};
@@ -145,4 +153,56 @@ test("garbage collection and reserved capacity for authenticated revocation",asy
   now+=61000;
   await service.alarm();
   assert.equal(store.size,0);
+});
+
+test("ChatGPT CIMD discovery, exact stable redirect, owner proof, PKCE, refresh and revoke",async t=>{
+  const fetch=t.mock.method(globalThis,"fetch",async (url,options)=>{
+    assert.equal(url,cimdClient);
+    assert.equal(options.redirect,"manual");
+    assert.equal(options.headers.Authorization,undefined);
+    return Response.json(clientMetadata);
+  });
+  const {request,start,post,code,check,owner}=fixture(true);
+  const meta=await (await request("/.well-known/oauth-authorization-server")).json();
+  assert.equal(meta.client_id_metadata_document_supported,true);
+  assert.deepEqual(meta.token_endpoint_auth_methods_supported,["none"]);
+  assert.equal((await start({client_id:"https://evil.invalid/client.json"})).status,400);
+  assert.equal((await start({redirect_uri:cimdRedirect+"/"})).status,400);
+  assert.equal(fetch.mock.callCount(),0);
+  const pending=await start();
+  assert.equal(pending.status,200);
+  assert.equal(fetch.mock.callCount(),1);
+  const f=await code();
+  assert.equal((await post("/token",{...f,client_id:"wrong"})).status,401);
+  assert.equal((await post("/token",{...f,client_secret:"wrong"})).status,401);
+  assert.equal((await post("/token",f,"Basic "+btoa("wrong:secret"))).status,401);
+  assert.equal((await post("/token",{...f,code_verifier:random()})).status,400);
+  const tokens=await (await post("/token",await code())).json();
+  assert.equal((await check(tokens.access_token)).status,405);
+  const refresh={client_id:cimdClient,grant_type:"refresh_token",refresh_token:tokens.refresh_token};
+  const rotated=await (await post("/token",refresh)).json();
+  assert.equal((await check(tokens.access_token)).status,401);
+  assert.equal((await check(rotated.access_token)).status,405);
+  assert.equal((await post("/owner/revoke",{action:"revoke"},owner)).status,200);
+  assert.equal((await check(rotated.access_token)).status,401);
+  assert.equal(fetch.mock.callCount(),1);
+});
+
+test("CIMD fails closed on redirects, unsupported auth, callback mismatch and oversized metadata",async t=>{
+  let answer=()=>new Response(null,{status:302,headers:{Location:"https://evil.invalid/"}});
+  const fetch=t.mock.method(globalThis,"fetch",async ()=>answer());
+  for(const next of [
+    answer,
+    ()=>Response.json({...clientMetadata,token_endpoint_auth_methods_supported:["private_key_jwt"]}),
+    ()=>Response.json({...clientMetadata,redirect_uris:["https://evil.invalid/callback"]}),
+    ()=>Response.json({...clientMetadata,client_id:"https://evil.invalid/client.json"}),
+    ()=>Response.json({...clientMetadata,client_name:"x".repeat(33000)})
+  ]) {
+    answer=next;
+    const {start,store}=fixture(true);
+    const result=await start();
+    assert.equal(result.status,503);
+    assert.equal(store.size,0);
+  }
+  assert.equal(fetch.mock.callCount(),5);
 });
