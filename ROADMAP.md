@@ -50,3 +50,13 @@
    upstream HTTP, resource quotas and client-specific content restrictions.
 4. Measure live idle billing and cold wake latency. Plan migration to the
    new MCP Tasks extension before upgrading the Python SDK major version.
+
+## Deployment usability
+
+- [x] Report preparation, browser login and publication stages with elapsed-time heartbeats; keep raw subprocess output private.
+
+## Simplified enrollment
+
+- [ ] Verify restricted ChatGPT CIMD and one-command setup on Windows and in live ChatGPT (no manual callback or secret).
+- [ ] Independently review public-client proof, redirect and metadata boundaries before sensitive tools.
+- [ ] Design shared multi-owner/device enrollment and signed package distribution; one-command installation against existing infrastructure remains a separate milestone.

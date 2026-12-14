@@ -18,8 +18,11 @@ function credentials(env, device) {
       if (!object(row) || ["oauth","client","builtin"].filter(k=>Object.hasOwn(row,k)).length !== 1) return;
       if (Object.hasOwn(row, "builtin")) {
         row.oauth = profile(env);
-        if (row.oauth.device !== name || hashes.has(row.oauth.secretHash)) return;
-        hashes.add(row.oauth.secretHash);
+        if (row.oauth.device !== name) return;
+        if (row.oauth.secretHash !== undefined) {
+          if (hashes.has(row.oauth.secretHash)) return;
+          hashes.add(row.oauth.secretHash);
+        }
         row.client = "builtin:" + JSON.stringify(row.oauth);
       } else if (Object.hasOwn(row, "oauth")) {
         row.oauth = settings(env, row.oauth);
