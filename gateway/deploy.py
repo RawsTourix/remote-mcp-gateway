@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
 import time
 
 import httpx
@@ -22,13 +23,15 @@ TOOLS = ROOT / "tools" / "wrangler"
 NAME = r"gateway-[0-9a-f]{24}"
 ACCOUNT = r"[0-9a-f]{32}"
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+TOOL_TIMEOUT = 240
+PROGRESS_INTERVAL = 5
 
 
 class Failure(Exception):
     """Only fixed, locally authored messages may be displayed."""
 
 
-def run(args, cwd, *, data=b"", profile=None):
+def run(args, cwd, *, data=b"", profile=None, progress=None):
     # No inherited API endpoint overrides, JS injection, proxy credentials,
     # CF account selection, debug logging or exported deployment secrets.
     allowed = {"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "WINDIR", "COMSPEC",
@@ -44,10 +47,37 @@ def run(args, cwd, *, data=b"", profile=None):
     if profile:
         env.update(HOME=str(profile), USERPROFILE=str(profile), XDG_CONFIG_HOME=str(profile),
                    CLOUDFLARE_AUTH_USE_KEYRING="true" if os.name == "nt" else "false")
-    result = subprocess.run(args, input=data, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, cwd=cwd, env=env, timeout=240)
+    # Never forward raw tool output: auth token, OAuth URLs and registry
+    # credentials can appear in it. Report only fixed stage names and time.
+    done = Event()
+    started = time.monotonic()
+
+    def heartbeat():
+        while not done.wait(PROGRESS_INTERVAL):
+            print(f"{progress}: still working ({int(time.monotonic() - started)}s elapsed)",
+                  flush=True)
+
+    worker = None
+    if progress:
+        print(f"{progress} (timeout {TOOL_TIMEOUT}s)", flush=True)
+        worker = Thread(target=heartbeat, daemon=True)
+        worker.start()
+    try:
+        result = subprocess.run(args, input=data, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, cwd=cwd, env=env,
+                                timeout=TOOL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failure(f"{progress or 'Deployment tool'} timed out after {TOOL_TIMEOUT}s. "
+                      "Check connectivity or browser login. No automatic retry.") from None
+    finally:
+        done.set()
+        if worker is not None:
+            worker.join()
     if result.returncode:
-        raise Failure("Deployment tool failed. Check Node/npm, registry access and Cloudflare login.")
+        raise Failure(f"{progress or 'Deployment tool'} failed (exit {result.returncode}). "
+                      "Check Node/npm, registry access and Cloudflare login.")
+    if progress:
+        print(f"{progress}: done ({time.monotonic() - started:.1f}s)", flush=True)
     return result.stdout.strip()
 
 
@@ -77,7 +107,7 @@ def wrangler(folder, credentials):
         npm_cli = [node, str(entrypoint)]
     run([*npm_cli, "ci", "--ignore-scripts", "--no-fund", "--no-audit", "--prefer-offline",
          "--include=optional", "--registry=https://registry.npmjs.org/",
-         "--userconfig=" + os.devnull], folder)
+         "--userconfig=" + os.devnull], folder, progress="Installing locked Wrangler dependencies")
     entry = folder / "node_modules/wrangler/wrangler-dist/cli.js"
 
     # Keep the user's normal Wrangler login and any legacy profiles separate.
@@ -91,7 +121,8 @@ def wrangler(folder, credentials):
         # the same lock. Never let Wrangler download this at login.
         bindings = private / "native" / "keyring" / "node_modules" / "@napi-rs"
         shutil.copytree(folder / "node_modules" / "@napi-rs", bindings)
-        run([node, "-e", "require('./keyring')"], bindings, profile=profile)
+        run([node, "-e", "require('./keyring')"], bindings, profile=profile,
+            progress="Checking Windows credential backend")
 
     # Only persist the pinned CLI's credential file. Browser login uses
     # Windows Credential Manager encryption, or mode 0600 in a private POSIX
@@ -103,8 +134,19 @@ def wrangler(folder, credentials):
         vault.create(session, vault.load(saved))
 
     def invoke(*args, data=b""):
+        stage = {
+            ("--version",): "Checking Wrangler version",
+            ("whoami", "--json"): "Checking Cloudflare account",
+            ("auth", "token", "--json"): "Checking deployment credential",
+            ("deploy", "--dry-run"): "Checking Worker build",
+            ("deploy",): "Publishing new Worker",
+            ("secret", "bulk"): "Provisioning Worker secrets",
+        }.get(args)
+        if args and args[0] == "login":
+            stage = "Waiting for browser authorization"
         try:
-            return run([node, "--no-warnings", str(entry), *args], folder, data=data, profile=profile)
+            return run([node, "--no-warnings", str(entry), *args], folder, data=data,
+                       profile=profile, progress=stage)
         finally:
             if session.exists():
                 temporary = credentials / (secrets.token_hex(16) + ".bin")
@@ -163,6 +205,7 @@ def cloud(invoke, requested, name):
             raise Failure("Cloudflare refused the request. Check workers.dev, permissions and name.")
         return response.json()["result"]
 
+    print("Checking workers.dev subdomain", flush=True)
     subdomain = api("/subdomain")["subdomain"]
     if not re.fullmatch(LABEL, subdomain) or not re.fullmatch(NAME, name):
         raise Failure("Check your workers.dev subdomain in the dashboard.")
@@ -170,6 +213,7 @@ def cloud(invoke, requested, name):
 
     def reserve():
         # Create-only API. A name collision or ambiguous response is terminal.
+        print("Reserving new Worker name", flush=True)
         created = api("/workers", json={
             "name": name, "logpush": False, "observability": {"enabled": False},
             "subdomain": {"enabled": False, "previews_enabled": False},
@@ -189,11 +233,15 @@ def prepare(home, args, folder, invoke):
     cli.validate(origin, args.device)
     build_hash = build(folder, invoke, account, name)
     print(f"Proposed MCP URL {origin}/v1/{args.device}/mcp")
-    callback = args.callback or input("Paste the exact callback URL shown by ChatGPT: ").strip()
-    try:
-        connect.validate_callback(callback)
-    except ValueError:
-        raise Failure("The callback must be the exact HTTPS redirect URI from ChatGPT.") from None
+    cimd = getattr(args, "cimd", False)
+    if cimd and getattr(args, "callback", None):
+        raise Failure("CIMD uses the documented stable callback; do not supply --callback.")
+    callback = None if cimd else (args.callback or input("Paste the exact callback URL shown by ChatGPT: ").strip())
+    if not cimd:
+        try:
+            connect.validate_callback(callback)
+        except ValueError:
+            raise Failure("The callback must be the exact HTTPS redirect URI from ChatGPT.") from None
     home.mkdir(mode=0o700, exist_ok=True)
     vault.check(home, directory=True)
     with cli.lease(home) as acquired:
@@ -201,21 +249,24 @@ def prepare(home, args, folder, invoke):
             raise Failure("Home is busy.")
         cli.initialize(home, origin, args.device, demo=True)
         cli.pair(home, cli.read_config(home), bearer=False)
-        rows = connect.register(home, callback)
+        rows = connect.cimd_rows(home) if cimd else connect.register(home, callback)
         data = json.dumps(rows, separators=(",", ":")).encode()
         vault.create(home / "registration.json", data)
         (home / "registration.json").replace(home / "devices.json")
         plan = dict(name=name, account=account, build=build_hash,
                     registration=hashlib.sha256(data).hexdigest())
+        if cimd:
+            plan["mode"] = connect.CIMD_MODE
         vault.create(home / "deployment.json", json.dumps(plan).encode())
     print("Prepared locally. Review the account and URL before deploy apply.")
 
 
-def verify(config):
+def verify(config, *, cimd=False):
     origin = config["origin"]
     path = "/v1/" + config["device"] + "/mcp"
     if not re.fullmatch(rf"https://{NAME}\.{LABEL}\.workers\.dev", origin):
         raise Failure("Verification requires a gateway deployment URL.")
+    print("Verifying published OAuth metadata", flush=True)
     for attempt in range(6):
         if attempt:
             time.sleep(3)
@@ -233,7 +284,10 @@ def verify(config):
                         server.get("issuer") == origin and
                         server.get("authorization_endpoint") == origin + "/authorize" and
                         server.get("token_endpoint") == origin + "/token" and
-                        "S256" in server.get("code_challenge_methods_supported", [])):
+                        "S256" in server.get("code_challenge_methods_supported", []) and
+                        (not cimd or (server.get("client_id_metadata_document_supported") is True and
+                         server.get("token_endpoint_auth_methods_supported") == ["none"] and
+                         server.get("authorization_response_iss_parameter_supported") is True))):
                     print("Published metadata verified.", origin + path)
                     return
         except (httpx.HTTPError, ValueError):
@@ -255,8 +309,13 @@ def apply(home, folder, invoke):
         rows = json.loads(data)
         name = plan["name"]
         binding = [config["origin"], config["device"], connect.digest(token)]
-        oauth = connect.registration(home, binding)
-        if rows != connect.register(home, oauth["callback"]):
+        cimd = plan.get("mode") == connect.CIMD_MODE
+        if cimd:
+            expected = connect.cimd_rows(home)
+        else:
+            oauth = connect.registration(home, binding)
+            expected = connect.register(home, oauth["callback"])
+        if rows != expected:
             raise Failure("Registration mismatch.")
         account, origin, reserve = cloud(invoke, plan["account"], name)
         if (account != plan["account"] or origin != config["origin"] or
@@ -274,8 +333,21 @@ def apply(home, folder, invoke):
         reserve()
         invoke("deploy")
         invoke("secret", "bulk", data=json.dumps({"DEVICES": data.decode()}).encode())
-    verify(config)
-    print("Start the agent and run connect show in a private terminal.")
+    if cimd:
+        verify(config, cimd=True)
+        print("Add the MCP URL in ChatGPT with OAuth and CIMD. No client secret required.")
+    else:
+        verify(config)
+        print("Start the agent and run connect show in a private terminal.")
+
+
+def login(invoke, profile):
+    print("Complete Wrangler login in your browser.", flush=True)
+    invoke("login", "--scopes", "account:read", "user:read", "workers_scripts:write")
+    if (not (profile / "cloudflare.bin").is_file() or
+            json.loads(invoke("whoami", "--json")).get("loggedIn") is not True):
+        raise Failure("Login incomplete. Check browser access and local callback port 8976.")
+    print("Wrangler login completed.")
 
 
 def main(argv=None):
@@ -283,19 +355,32 @@ def main(argv=None):
     commands = parser.add_subparsers(required=True, dest="action")
     commands.add_parser("login")
     commands.add_parser("check")
-    for action in ("prepare", "apply", "verify"):
+    for action in ("prepare", "apply", "verify", "setup"):
         command = commands.add_parser(action)
-        command.add_argument("--home", type=Path, default=Path.home() / ".remote-mcp-gateway")
-        if action == "prepare":
+        command.add_argument("--home", type=Path, default=Path.home() /
+                             (".remote-mcp-chatgpt" if action == "setup" else ".remote-mcp-gateway"))
+        if action in ("prepare", "setup"):
             command.add_argument("--account")
-            command.add_argument("--device", required=True)
-            command.add_argument("--callback")
+            command.add_argument("--device", required=action == "prepare", default="home-pc")
+            if action == "prepare":
+                command.add_argument("--callback")
+                command.add_argument("--cimd", action="store_true")
+            else:
+                command.set_defaults(cimd=True, callback=None)
     args = parser.parse_args(argv)
     try:
         if args.action == "verify":
             vault.check(args.home, directory=True)
-            verify(cli.read_config(args.home))
+            config = cli.read_config(args.home)
+            path = args.home / "devices.json"
+            vault.check(path)
+            rows = json.loads(path.read_bytes())
+            cimd = rows.get(config["device"], {}).get("builtin", {}).get("clientMode") == connect.CIMD_MODE
+            verify(config, cimd=cimd)
             return 0
+        if args.action == "setup" and args.home.exists() and any(args.home.iterdir()):
+            raise Failure("Profile already exists. Use its run command, or choose a new --home. "
+                          "No existing Worker or profile will be replaced.")
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             profile = folder if args.action == "check" else Path.home() / ".remote-mcp-cloudflare"
@@ -306,16 +391,21 @@ def main(argv=None):
                 build(folder, invoke, "0" * 32, "gateway-" + "0" * 24)
                 print("Local Worker build passed.")
             elif args.action == "login":
-                print("Complete Wrangler login in your browser.", flush=True)
-                invoke("login", "--scopes", "account:read", "user:read", "workers_scripts:write")
-                if (not (profile / "cloudflare.bin").is_file() or
-                        json.loads(invoke("whoami", "--json")).get("loggedIn") is not True):
-                    raise Failure("Login incomplete. Check browser access and local callback port 8976.")
-                print("Wrangler login completed.")
+                login(invoke, profile)
+            elif args.action == "setup":
+                if not (profile / "cloudflare.bin").is_file():
+                    login(invoke, profile)
+                prepare(args.home, args, folder, invoke)
+                apply(args.home, folder, invoke)
             elif args.action == "prepare":
                 prepare(args.home, args, folder, invoke)
             else:
                 apply(args.home, folder, invoke)
+        if args.action == "setup":
+            print("Keep this window open. In another private terminal, use connect approve "
+                  "with this same profile when ChatGPT asks for consent.", flush=True)
+            print("Profile:", args.home, flush=True)
+            return cli.main(["--home", str(args.home), "run"])
         return 0
     except KeyboardInterrupt:
         return 130

@@ -12,6 +12,19 @@ import httpx
 
 from . import cli, secrets as vault
 
+CHATGPT_CLIENT = "https://chatgpt.com/oauth/client.json"
+CHATGPT_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
+CIMD_MODE = "chatgpt-cimd"
+
+
+def cimd_rows(home):
+    config, agent = profile(home)
+    if (home / "oauth.bin").exists():
+        raise ValueError("Existing confidential registration must remain separate")
+    return {config["device"]: dict(agent=digest(agent), builtin=dict(
+        clientMode=CIMD_MODE, origin=config["origin"],
+        clientId=CHATGPT_CLIENT, redirectUri=CHATGPT_CALLBACK))}
+
 
 def validate_callback(callback: str):
     url = urlsplit(callback)
@@ -77,6 +90,11 @@ def main(argv=None):
     resource = f"{origin}/v1/{device}/mcp"
     print("Remote MCP Gateway", resource)
     if args.action == "export":
+        path = home / "devices.json"
+        vault.check(path)
+        rows = json.loads(path.read_bytes())
+        if rows.get(device, {}).get("builtin", {}).get("clientMode") == CIMD_MODE:
+            sys.exit("CIMD registration is automatic; do not export a confidential client for this profile.")
         callback = input("Paste the exact callback URL shown by ChatGPT: ")
         validate_callback(callback)
         with cli.lease(home) as acquired:
@@ -98,6 +116,17 @@ def main(argv=None):
             print("Single-device verifier file ready. Review migration instructions before publishing.")
         return
     if args.action == "show":
+        path = home / "devices.json"
+        vault.check(path)
+        rows = json.loads(path.read_bytes())
+        if rows.get(device, {}).get("builtin", {}).get("clientMode") == CIMD_MODE:
+            if rows != cimd_rows(home):
+                raise ValueError("Registration mismatch")
+            print("ChatGPT CIMD / gateway:access / PKCE S256")
+            print("No Client ID or secret to copy. Choose Client ID Metadata Document.")
+            print("Issuer", origin, "\nAuthorization URL", origin + "/authorize",
+                  "\nToken URL", origin + "/token", "\nResource", resource)
+            return
         data = registration(home, [origin, device, digest(agent)])
         print("Callback", data["callback"])
         print("Issuer", origin, "\nAuthorization URL", origin + "/authorize",
