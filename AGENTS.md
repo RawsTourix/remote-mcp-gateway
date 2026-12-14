@@ -10,7 +10,7 @@
   Do not run unreviewed upstream binaries. Verify pin and hash changes on
   Windows and Linux. Review SDK internals when upgrading.
 * Run `python -m pip check`, `python -m unittest discover -v` and
-  `node --test relay/worker.test.mjs relay/oauth.test.mjs`. On Linux also exercise
+  `node --test relay/worker.test.mjs relay/oauth.test.mjs relay/issuer.test.mjs`. On Linux also exercise
   `bash tools/test-workerd.sh` after reviewing its download and checksum.
   Run `python tools/audit_lock.py` online. Update docs, security assumptions,
   roadmap and evidence for any behavior change.
@@ -24,3 +24,13 @@
 * Test bearer and OAuth separately, including revocation and wrong principals.
   Never retain payloads in Durable Object attachments. Verify the real
   workerd path when modifying serialization, authorization or idle behavior.
+* Keep deployment preparation read-only in Cloudflare. Never use production
+  credentials in tests. Verify the login adapter when upgrading Wrangler.
+  Run `python -m gateway.deploy check`, `npm audit --prefix tools/wrangler`
+  and `python -I tools/test_install.py wheelhouse` with matching locked wheels.
+* Preserve one built-in registration per issuer and exact callbacks from
+  client UI. Check code races, owner proof, revocation, cleanup and task
+  isolation before changing the authorization or session boundary.
+* For consent, cookie, redirect or CSP changes, also run the isolated
+  [Chromium check](docs/genesis-iii.md#browser-regression). Keep browser
+  tooling out of the agent environment and deployment package.

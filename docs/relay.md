@@ -11,13 +11,16 @@ synthetic data first.
 
 ## Provisioning
 
+Use the [guided deployment](deploy.md) for a new OAuth Worker and the
+[migration guide](migration.md) for an existing deployment. The following
+manual procedure is for static bearer devices.
+
 1. Use an account you administer. Enable Workers and a workers.dev subdomain.
    Review Cloudflare's [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
    and [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
    Use an independently verified installation of Wrangler 4 with support for
    the 2026-10-01 compatibility date or newer. Check its version, package
-   provenance and dependency lock in your deployment environment. No deploy
-   tooling is installed by the gateway.
+   provenance and dependency lock in your deployment environment. The separate wizard uses a temporary locked toolchain.
 2. From the checkout, review `relay/wrangler.toml`. Set a unique Worker name
    if necessary. Keep the SQLite migration for Workers Free. In a private
    operator terminal run the following only when ready to publish.
@@ -104,7 +107,7 @@ compromised credentials. Use a separate Worker and account for testing.
 use ctx.acceptWebSocket. An attachment contains version, device ID, a
 pairing digest, sequence number and an active bit. No payloads, bearer
 tokens, OAuth identity strings, results or pending RPC IDs go into the
-attachment. No database writes. One socket is accepted per device.
+attachment. This Device path makes no application database writes. One socket is accepted per device.
 The first send in a session marks the checkpoint active before forwarding.
 The idle timer and pending response timers keep the object busy. DELETE or
 five minutes idle releases the session and checkpoints after sending reset.
@@ -129,12 +132,12 @@ are exempt from that message count. Polling once per second all day is
 86,400 HTTP calls plus roughly 4,320 reply equivalents before other work.
 Workers request limits, issuer rate limits and CPU quotas apply separately.
 Use slower polls and close idle sessions. No production billing was observed.
-Optional [OAuth setup](oauth.md) changes the client verifier and requires
-an additional Worker secret. Static bearer provisioning remains the default.
+The [external issuer](oauth.md) changes the client verifier and requires
+an additional Worker secret. See [Genesis III costs](genesis-iii.md) for the additional object in the built-in flow.
 
 ## What local tests cover
 
-Run `node --test relay/worker.test.mjs relay/oauth.test.mjs` with Node 24. The Python integration
+Run `node --test relay/worker.test.mjs relay/oauth.test.mjs relay/issuer.test.mjs` with Node 24. The Python integration
 suite uses `tests/relay_fixture.py` and `relay/local.mjs` with synthetic keys,
 loopback sockets and pipes to exercise the same JS authorization, session,
 routing and response code. This substitutes the object directory and

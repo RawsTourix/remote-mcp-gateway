@@ -115,6 +115,18 @@ class Network(unittest.IsolatedAsyncioTestCase):
         await self.start()
         await self.handshake()
 
+    @unittest.skipUnless(os.getenv("WORKERD"), "requires isolated OAuth Durable Object")
+    async def test_builtin_background(self):
+        from .issuer_client import authorize
+        await authorize(self)
+        await self.test_progress_and_rejoin()
+        async with self.http.delete(self.url, headers=self.headers) as res:
+            self.assertEqual(res.status, 204)
+        self.headers.pop("Mcp-Session-Id")
+        await authorize(self)
+        await self.handshake()
+        self.assertEqual((await self.rpc("tasks/list", 1))["result"]["tasks"], [])
+
     async def test_progress_and_rejoin(self):
         await self.connect()
         tools = (await self.rpc("tools/list", 1))["result"]["tools"]

@@ -10,7 +10,7 @@
   loopback TLS, pinned dependencies and Windows/Linux workflow.
 - [x] Demo, client templates and operator guides.
 
-## Genesis II • review candidate
+## Genesis II • merged
 
 - [x] [33-tool inventory](docs/research/desktop-commander.md) and Linux
   compatibility runs across 24 local names. Keep affected npm tree isolated.
@@ -19,6 +19,15 @@
 - [x] [Native provider](docs/native.md), argument contracts and launch pins.
 - [x] Idle WebSocket restoration, OAuth protected resource, mock issuer
   and [TLS verification](docs/genesis-ii.md).
+
+## Genesis III • review candidate
+
+- [x] Windows CPython 3.12 and 3.13, locked offline kit, repair and uninstall.
+- [x] Guided provisioning, local server and permission management.
+- [x] Predefined OAuth client, paired owner consent, rotation and revocation.
+- [x] SDK discovery and PKCE against the native Worker and task isolation.
+- [ ] Independent review of the restricted issuer and deployment wizard.
+- [ ] Live ChatGPT linking and refresh after exact callback registration.
 
 ## Release checks requiring an owner
 

@@ -13,7 +13,7 @@ import secrets
 import sys
 from urllib.parse import urlsplit
 
-from . import secrets as vault
+from . import operator, secrets as vault
 
 
 def validate(origin, device):
@@ -26,16 +26,21 @@ def validate(origin, device):
         raise ValueError("origin")
 
 
-def initialize(home, origin, device, demo):
+def demo_server():
+    fixture = Path(__file__).resolve().parents[1] / "tests" / "upstream_fixture.py"
+    if not fixture.is_file():
+        raise FileNotFoundError("demo needs the project checkout")
+    return dict(command=sys.executable, args=[str(fixture)],
+                tools={"echo": "allow"}, resources=[])
+
+
+def initialize(home, origin, device, demo, name=None):
     validate(origin, device)
-    servers = {}
-    if demo:
-        fixture = Path(__file__).resolve().parents[1] / "tests" / "upstream_fixture.py"
-        if not fixture.is_file():
-            raise FileNotFoundError("demo needs the project checkout")
-        servers["demo"] = dict(command=sys.executable, args=[str(fixture)],
-                               tools={"echo": "allow"}, resources=[])
+    servers = {"demo": demo_server()} if demo else {}
     config = dict(origin=origin, device=device, servers=servers)
+    if name is not None:
+        operator.validate_name(name)
+        config["name"] = name
     vault.create(home / "config.json", json.dumps(config, indent=2).encode())
 
 
@@ -50,24 +55,31 @@ def read_config(home):
     file = home / "config.json"
     vault.check(file)
     data = json.loads(file.read_bytes(), object_pairs_hook=distinct_keys)
-    if set(data) != {"origin", "device", "servers"} or not isinstance(data["servers"], dict):
+    if "name" in data:
+        operator.validate_name(data["name"])
+    if set(data) - {"name"} != {"origin", "device", "servers"} or not isinstance(data["servers"], dict):
         raise ValueError("config")
     validate(data["origin"], data["device"])
     return data
 
 
-def pair(home, config):
-    if not sys.stdout.isatty():
+def pair(home, config, *, bearer=True):
+    if bearer and not sys.stdout.isatty():
         raise PermissionError("pairing requires private terminal")
-    agent, client = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    agent = secrets.token_urlsafe(32)
     device = config["device"]
     binding = dict(origin=config["origin"], device=device, token=agent)
-    hashes = {k: hashlib.sha256(v.encode()).hexdigest()
-              for k, v in (("agent", agent), ("client", client))}
+    hashes = {"agent": hashlib.sha256(agent.encode()).hexdigest()}
+    if bearer:
+        client = secrets.token_urlsafe(32)
+        hashes["client"] = hashlib.sha256(client.encode()).hexdigest()
+    if operator.has_pairing(home):
+        raise FileExistsError("verifiers already exist")
     vault.store(home / "agent.bin", json.dumps(binding).encode())
     vault.create(home / "devices.json", json.dumps({device: hashes}).encode())
-    print("Relay verifiers written to devices.json. Save the client token now.")
-    print(client)
+    if bearer:
+        print("Relay verifiers written to devices.json. Save the client token now.")
+        print(client)
 
 
 def credential(home, config):
@@ -193,6 +205,7 @@ def panel(home):
 
 async def serve(home):
     from .agent import run
+    from .manager import track_sessions
 
     with lease(home) as acquired:
         if not acquired:
@@ -215,30 +228,45 @@ async def serve(home):
         token = credential(home, config)
         stop = asyncio.Event()
 
+        snapshot_path = home / "sessions.json"
+        snapshot_path.unlink(missing_ok=True)
+
         async def monitor():
+            previous = []
             try:
                 while not marker.exists():
                     vault.check(key_file)
                     if key_file.read_bytes() != snapshot:
                         break
+                    current = sorted(sessions)
+                    if previous != current:
+                        try:
+                            operator.replace_json(snapshot_path, current)
+                        except PermissionError:
+                            # A Windows reader may transiently block replacement.
+                            pass
+                        else:
+                            previous = current
                     await asyncio.sleep(0.25)
             except OSError:
                 pass
             stop.set()
 
-        async with asyncio.TaskGroup() as tasks:
-            watcher = tasks.create_task(monitor())
-            try:
-                await run(config["origin"], config["device"], token,
-                          config["servers"], Confirm(), stop, on_connection=on_connection)
-            finally:
-                watcher.cancel()
-                on_connection(False)
+        with track_sessions() as sessions:
+            async with asyncio.TaskGroup() as tasks:
+                watcher = tasks.create_task(monitor())
+                try:
+                    await run(config["origin"], config["device"], token,
+                              config["servers"], Confirm(), stop, on_connection=on_connection)
+                finally:
+                    watcher.cancel()
+                    on_connection(False)
+                    snapshot_path.unlink(missing_ok=True)
 
 
 def check_config(home):
     """Check policy and the local installation without starting upstreams."""
-    from .manager import Manager
+    from .manager import Manager, _verify_program
 
     config = read_config(home)
     servers = config["servers"]
@@ -249,7 +277,9 @@ def check_config(home):
             if not file.is_file() or not os.access(file, os.X_OK):
                 print(alias, "executable missing or inaccessible", file=sys.stderr)
                 return 1
-        rules = list(entry.get("tools", {}).values())
+            _verify_program(entry)
+        rules = [r if isinstance(r, str) else r["action"]
+                 for r in entry.get("tools", {}).values()]
         print(alias, "automatic tools", rules.count("allow"), "interactive tools",
               rules.count("ask"), "readable resources", len(entry.get("resources", [])))
     if (home / "agent.bin").exists():
@@ -261,29 +291,63 @@ def check_config(home):
     return 0
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(2, "Invalid arguments. Use --help for syntax.\n")
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser()
+    parser = Parser(allow_abbrev=False)
     parser.add_argument("--home", type=Path, default=Path.home() / ".remote-mcp-gateway")
     commands = parser.add_subparsers(dest="command", required=True)
-    init = commands.add_parser("init")
+    init = commands.add_parser("init", help="create a profile")
     init.add_argument("origin")
     init.add_argument("device")
     init.add_argument("--demo", action="store_true")
-    for name in ("pair", "check", "status", "run", "stop", "revoke", "panel"):
-        commands.add_parser(name)
+    init.add_argument("--name", help="private display name")
+    operator.add_commands(commands)
+    pairing = commands.add_parser("pair", help="create relay verifiers and a bound agent key")
+    pairing.add_argument("--oauth-only", action="store_true", help="omit static client token")
+    commands.add_parser("revoke", aliases=["forget"], help="remove local pairing and stop")
+    for name, description in {
+        "check": "validate configuration without launching servers",
+        "status": "show process, relay and pairing status",
+        "run": "start the foreground agent",
+        "stop": "request graceful shutdown",
+        "panel": "open the optional status and stop window",
+    }.items():
+        commands.add_parser(name, help=description)
+    for subparser in commands.choices.values():
+        subparser.allow_abbrev = False
     args = parser.parse_args(argv)
     home = args.home
     try:
+        if args.command == "diagnose":
+            return operator.diagnose(home, read_config, credential, status)
         if args.command == "init":
             home.mkdir(mode=0o700, exist_ok=True)
         vault.check(home, directory=True)
         if args.command == "init":
-            initialize(home, args.origin, args.device, args.demo)
+            initialize(home, args.origin, args.device, args.demo, args.name)
             print("Created", home / "config.json")
         elif args.command == "check":
             return check_config(home)
-        elif args.command == "pair":
-            pair(home, read_config(home))
+        elif args.command == "servers":
+            operator.list_servers(home, read_config(home), status(home))
+        elif args.command in ("pair", "migrate", "configure", "add", "remove", "grant", "deny"):
+            with lease(home) as acquired:
+                if not acquired:
+                    raise operator.Guidance("Stop the agent and wait for other edits to finish.")
+                config = read_config(home)
+                if args.command == "pair":
+                    pair(home, config, bearer=not args.oauth_only)
+                    if args.oauth_only:
+                        print("Agent verifier created. Configure OAuth at the relay.")
+                else:
+                    if args.command == "migrate" and (home / "agent.bin").exists():
+                        credential(home, config)
+                    operator.edit(home, config, args, validate, demo_server)
         elif args.command == "run":
             # Upstream SDK validation errors may include untrusted payloads.
             previous = logging.root.manager.disable
@@ -297,6 +361,8 @@ def main(argv=None):
         elif args.command == "status":
             print("Process:", status(home))
             config = read_config(home)
+            if "name" in config:
+                print("Device:", config["name"])
             print("Servers:", len(config["servers"]))
             if (home / "agent.bin").exists():
                 credential(home, config)
@@ -304,17 +370,20 @@ def main(argv=None):
             else:
                 print("Unpaired")
         else:
-            if args.command == "revoke":
-                (home / "agent.bin").unlink(missing_ok=True)
-                (home / "devices.json").unlink(missing_ok=True)
+            if args.command in ("revoke", "forget"):
+                for filename in operator.PAIRING_FILES:
+                    (home / filename).unlink(missing_ok=True)
                 print("Remove the device from DEVICES on the relay too.")
             (home / "stop").touch(mode=0o600)
             print("Stop requested")
+    except operator.Guidance as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
         print("Command failed.", type(exc).__name__,
-              "Check private permissions, pairing, terminal and configuration. See docs/cli.md.",
+              "Check private permissions, pairing, terminal and configuration. See docs/operator.md.",
               file=sys.stderr)
         return 1
     return 0

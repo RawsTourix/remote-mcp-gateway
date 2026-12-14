@@ -12,4 +12,8 @@ export WORKERD="$tmp/package/bin/workerd"
 LONG_TEST=1 python -m unittest tests.test_e2e tests.test_tasks.Network -v
 if [[ "${1:-}" == "--benchmark" ]]; then
   python -m tests.benchmark
+  python -m tests.benchmark --oauth
+fi
+if [[ "${1:-}" == "--browser" ]]; then
+  python -m tests.browser_consent
 fi

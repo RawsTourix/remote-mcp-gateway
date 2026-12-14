@@ -27,6 +27,10 @@ class System(unittest.IsolatedAsyncioTestCase):
             for k, v in dict(client=self.client, agent=self.agent).items()
         }
         oauth = self._testMethodName == "test_oauth_resource"
+        if self._testMethodName in ("test_builtin", "test_builtin_background") or getattr(self, "builtin", False):
+            from .issuer_client import CLIENT, CALLBACK
+            row["builtin"] = dict(origin="https://127.0.0.1:PORT", clientId=CLIENT,
+                                  secretHash=row.pop("client"), redirectUri=CALLBACK)
         if oauth:
             del row["client"]
             row["oauth"] = {"subject": "test-user", "clientId": "test-client"}
@@ -157,6 +161,39 @@ class System(unittest.IsolatedAsyncioTestCase):
         await self.rpc("ping", 1, 401)
         self.headers["Authorization"] = "Bearer " + self.client
         await self.echo(2)
+
+    @unittest.skipUnless(os.getenv("WORKERD"), "requires isolated OAuth Durable Object")
+    async def test_builtin(self):
+        from .issuer_client import authorize, CLIENT
+        tokens = await authorize(self)
+        await self.start()
+        await probe(self.url, tokens.access_token, tls=self.tls)
+        await self.handshake()
+        await self.echo(1)
+        auth = {"Authorization": aiohttp.encode_basic_auth(CLIENT, self.client)}
+        refresh = dict(grant_type="refresh_token", refresh_token=tokens.refresh_token,
+                       resource=self.url)
+        async with self.http.post(self.origin + "/token", headers=auth, data=refresh) as res:
+            self.assertEqual(res.status, 200)
+            updated = await res.json()
+        await self.rpc("ping", 2, 401)
+        self.headers["Authorization"] = "Bearer " + updated["access_token"]
+        await self.echo(3)
+        async with self.http.post(self.origin + "/revoke", headers=auth,
+                                  data={"token": updated["refresh_token"]}) as res:
+            self.assertEqual(res.status, 200)
+        await self.rpc("ping", 4, 401)
+        tokens = await authorize(self)
+        refresh["refresh_token"] = tokens.refresh_token
+
+        async def race():
+            async with self.http.post(self.origin + "/token", headers=auth, data=refresh) as res:
+                return res.status, await res.json()
+
+        results = sorted(await asyncio.gather(race(), race()), key=lambda pair: pair[0])
+        self.assertEqual([r[0] for r in results], [200, 400])
+        self.headers["Authorization"] = "Bearer " + results[0][1]["access_token"]
+        await self.rpc("ping", 5, 401)
 
     async def test_sdk_reconnect(self):
         await self.rpc("ping", 0, 503)

@@ -75,3 +75,25 @@ Do not give an upstream access to the account that approves it. Explicitly
 review forwarded arguments, result content and environment. The local CLI
 can display arguments in a private terminal and SDK content can contain
 private paths. Do not pass secrets as arguments.
+
+## Genesis III trust boundaries
+
+Read the [single-owner issuer model](docs/issuer.md). The holder of the
+paired device key is the owner. The OAuth client secret authenticates
+the registered application. Access tokens authorize requests within the
+approved grant. A stolen agent key permits impersonation and owner approval.
+Stop the agent and remove that device from the live verifier map immediately
+if compromised. Revoke the grant and replace all exposed credentials before
+restoring service. A leaked deployment login requires Cloudflare account
+remediation. Local forget, uninstall and stopping the process do not revoke
+remote grants. Never restore a compromised verifier from backup.
+
+Use a private checkout, interpreter, Node installation and user account.
+Offline wheels still require approved digests. The deployment CLI downloads
+a locked npm toolchain that runs with your privileges. Disable recording
+and inspect the issuer, client and browser before exchanging proof.
+Cloudflare, browser history, backups and authorization redirects are
+sensitive. Never paste a callback response, OAuth code, client secret or
+diagnostic network trace in chat. Denial of service and phishing remain
+possible. This limited OAuth implementation needs independent review before
+enabling sensitive tools. No independent certification is claimed.

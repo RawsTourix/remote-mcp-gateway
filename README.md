@@ -1,16 +1,52 @@
 # Remote MCP Gateway
 
-A Python gateway that connects a bearer-capable MCP client to preinstalled
-local tools through your own Cloudflare Worker. The agent initiates the
-connection. No inbound desktop port, public home IP or VPS is required.
-Cloudflare quotas apply. Start with a single operator and a disposable demo.
+**Genesis III · single-owner review build**. Connect a cloud MCP client to
+local stdio and Streamable HTTP servers through a Worker in your own
+Cloudflare account. Python connects outbound over WSS. No inbound port
+or VPS is required. Cloudflare can see plaintext and usage limits apply.
+Start with echo only. [Read the security boundaries](SECURITY.md).
 
-**Genesis II · 0.2 review candidate.** Supports the sessionful MCP 2025-11-25
-tools/resources profile over Streamable HTTP. A stateless-only 2026 client
-is incompatible. The relay sees plaintext. Choose static bearer or an [OAuth resource server](docs/oauth.md) with an external issuer.
-ChatGPT Plus and Work are unverified. See [clients](docs/clients.md).
+## Windows quick start
 
-## New in Genesis II
+Use an ordinary PowerShell terminal in a trusted checkout. Install standard
+CPython 3.12 or 3.13 x64 and Node.js 24 LTS with npm. Check that your
+Cloudflare account has a workers.dev subdomain. Keep the old deployment
+and credentials separate. For a new ChatGPT connection run
+
+```powershell
+.\install.cmd
+.\gateway.cmd deploy login
+.\gateway.cmd deploy prepare --device study --home "$HOME\gateway-chat"
+```
+
+Copy the proposed URL into **ChatGPT → Plugins → Add custom MCP server**.
+Choose OAuth and a predefined client. Paste the exact callback from that
+form into the waiting wizard. Review the account and proposed name. The
+next command publishes a new Worker only after you type CREATE.
+
+```powershell
+.\gateway.cmd deploy apply --home "$HOME\gateway-chat"
+.\gateway.cmd --home "$HOME\gateway-chat" run
+```
+
+Keep the terminal open. In another private terminal in the checkout run
+`.\gateway.cmd connect show --home "$HOME\gateway-chat"`. Enter the fields
+in [ChatGPT](docs/chatgpt.md). At the consent screen run
+`.\gateway.cmd connect approve --home "$HOME\gateway-chat"`. Match the
+request ID and enter the one-time approval code in the same browser.
+Test only `demo__echo`. Stop with Ctrl+C. To invalidate the grant use
+`.\gateway.cmd connect revoke --home "$HOME\gateway-chat"`.
+
+**Verified locally** with the official Python SDK and native workerd.
+The sessionful MCP profile needs initialization and a session ID. Actual
+ChatGPT Plus and Work linking, account permissions and live provisioning
+remain owner checks. See [evidence](docs/genesis-iii.md).
+
+[Installation and offline repair](docs/install.md) · [Deployment](docs/deploy.md) ·
+[Existing Genesis II upgrade](docs/migration.md) · [Manage tools](docs/operator.md) ·
+[Built-in authorization](docs/issuer.md) · [External issuer](docs/oauth.md)
+
+## Other capabilities
 
 * [Desktop Commander](docs/research/desktop-commander.md) · 33 remote signatures,
   [24 local tool exercises](docs/research/practical.md) on Linux through
@@ -22,7 +58,7 @@ ChatGPT Plus and Work are unverified. See [clients](docs/clients.md).
 * [Argument policies](docs/upstream.md) and executable pins. [Hibernation](docs/relay.md)
   reduces eligible idle time. See [verification](docs/genesis-ii.md).
 
-## Run locally first
+## Developer verification
 
 Use a trusted checkout, CPython 3.12 x64 and Node.js 24 for tests.
 Run from the repository root in PowerShell.
@@ -32,7 +68,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m pip check
-node --test relay/worker.test.mjs relay/oauth.test.mjs
+node --test relay/worker.test.mjs relay/oauth.test.mjs relay/issuer.test.mjs
 python -m unittest discover -v
 ```
 
@@ -44,7 +80,7 @@ in this mode. On Linux x64 review and run `bash tools/test-workerd.sh --benchmar
 for an additional checksum-verified native Worker test with HTTPS and WSS.
 See [test evidence](docs/verification.md) and [lock details](docs/dependencies.md).
 
-## First self-hosted connection
+## Alternative setup for a static bearer client
 
 1. Read [SECURITY.md](SECURITY.md). Follow the [relay guide](docs/relay.md)
    to deploy a locked Worker to your own account. Confirm the exact HTTPS
@@ -85,7 +121,7 @@ See [test evidence](docs/verification.md) and [lock details](docs/dependencies.m
 
 ## Enable additional tools deliberately
 
-Edit the servers object while stopped. Use [upstream setup](docs/upstream.md)
+Use the [operator commands](docs/operator.md) while stopped. Use [upstream setup](docs/upstream.md)
 and [Windows examples](examples/windows-servers.json) for Desktop Commander
 and Windows-MCP. The gateway never installs them. Use separate reviewed
 environments. Omitted tools are denied. An explicit allow grants every

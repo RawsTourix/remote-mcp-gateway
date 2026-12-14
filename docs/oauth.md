@@ -1,4 +1,7 @@
-# OAuth resource server
+# External OAuth resource server
+
+This guide applies only to external introspection. For the self-contained
+issuer used in the wizard, see [built-in OAuth](issuer.md).
 
 Use this instead of a static client bearer for a device whose client
 supports OAuth. The agent still pairs locally, independently of client
@@ -8,7 +11,7 @@ consent, code issuance, PKCE S256, refresh and revocation. It implements
 [RFC 9728 metadata](https://www.rfc-editor.org/rfc/rfc9728) and
 [RFC 7662 token introspection](https://www.rfc-editor.org/rfc/rfc7662).
 No gateway-issued access tokens, proprietary signatures or public client
-registration endpoints are included.
+registration endpoints are included in this mode.
 
 ## Provision one operator
 
