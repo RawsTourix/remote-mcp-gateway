@@ -29,6 +29,18 @@
 - [ ] Independent review of the restricted issuer and deployment wizard.
 - [ ] Live ChatGPT linking and refresh after exact callback registration.
 
+## Genesis IV • portable enrollment (proposed)
+
+See [portable deployment and enrollment requirements](docs/portable-onboarding.md).
+
+- [ ] Distinct self-host, invited join and existing compatible relay journeys.
+- [ ] Durable owner/device registry, atomic invitations and scoped revocation.
+- [ ] One-command client installation without provider tooling for invited users.
+- [ ] Interactive stdio/HTTP server setup and explicit local grants.
+- [ ] Arbitrary authorized Cloudflare account and compatible HTTPS origin.
+- [ ] Independent security review, multi-tenant negative tests, live client
+  acceptance and reproducible distribution before advertising availability.
+
 ## Release checks requiring an owner
 
 - [ ] Review license and default policy. Check DPAPI under the intended user,

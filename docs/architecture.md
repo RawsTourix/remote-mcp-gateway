@@ -82,3 +82,11 @@ local approval and replay rules. The original static bearer and external
 introspection branches remain independent choices per device. The
 [deployment wizard](deploy.md) runs separately from the foreground agent.
 The installer needs neither Cloudflare credentials nor an active endpoint.
+
+## Proposed portable enrollment
+
+The next authorization expansion is specified in
+[portable onboarding](portable-onboarding.md). The existing implementation
+remains single-owner; the proposal separates infrastructure provisioning,
+device admission and tool authorization. Do not treat the proposal as an
+implemented protocol or a security guarantee.
