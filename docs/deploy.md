@@ -102,6 +102,10 @@ particular client accepts OAuth.
 * Tooling is pinned in [package-lock.json](../tools/wrangler/package-lock.json).
   Each run stages a fresh npm tree with lifecycle scripts disabled and
   integrity-checked packages, including the Windows keyring binding.
+  The wizard reports fixed stage names, elapsed time every five seconds
+  during subprocess waits, completion and the 240-second tool timeout.
+  Raw npm/Wrangler output remains private because it can contain credentials.
+  A timeout reports the affected stage; it never retries an ambiguous write.
   Recheck with `npm audit --prefix tools/wrangler`,
   `python -m unittest tests.test_deploy -v` and
   `python -m gateway.deploy check`. The automated API tests simulate

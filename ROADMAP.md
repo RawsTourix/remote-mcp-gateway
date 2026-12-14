@@ -50,3 +50,7 @@
    upstream HTTP, resource quotas and client-specific content restrictions.
 4. Measure live idle billing and cold wake latency. Plan migration to the
    new MCP Tasks extension before upgrading the Python SDK major version.
+
+## Deployment usability
+
+- [x] Report preparation, browser login and publication stages with elapsed-time heartbeats; keep raw subprocess output private.

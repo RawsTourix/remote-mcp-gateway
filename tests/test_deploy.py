@@ -5,6 +5,9 @@ import contextlib
 from io import StringIO
 import json
 import os
+import subprocess
+import sys
+import time
 from pathlib import Path
 import tempfile
 import tomllib
@@ -182,3 +185,36 @@ class Deployment(unittest.TestCase):
                 self.assertTrue(package["resolved"].startswith("https://registry.npmjs.org/"))
         for name, version in packages[""]["dependencies"].items():
             self.assertEqual(packages["node_modules/" + name]["version"], version)
+
+
+class DeploymentProgress(unittest.TestCase):
+    def test_heartbeat_and_private_output(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(StringIO()) as out:
+            with patch.object(deploy, "PROGRESS_INTERVAL", 0.02):
+                result = deploy.run(
+                    [sys.executable, "-c",
+                     "import sys,time; time.sleep(.2); print('private-token'); "
+                     "print('private-stderr', file=sys.stderr)"],
+                    tmp, progress="Synthetic stage")
+            self.assertEqual(result, b"private-token")
+            self.assertIn("Synthetic stage: still working", out.getvalue())
+            self.assertIn("Synthetic stage: done", out.getvalue())
+            self.assertNotIn("private-token", out.getvalue())
+            self.assertNotIn("private-stderr", out.getvalue())
+            finished = out.getvalue()
+            time.sleep(.05)
+            self.assertEqual(out.getvalue(), finished)
+
+    def test_timeout_and_failure_are_sanitized(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(StringIO()) as out:
+            with patch.object(deploy.subprocess, "run", side_effect=subprocess.TimeoutExpired(
+                    ["private-argument"], 240, output=b"private-output")):
+                with self.assertRaisesRegex(deploy.Failure, "Synthetic stage timed out") as error:
+                    deploy.run(["private-argument"], tmp, progress="Synthetic stage")
+                self.assertNotIn("private-argument", str(error.exception))
+            with patch.object(deploy.subprocess, "run", return_value=Mock(
+                    returncode=42, stdout=b"private-output")):
+                with self.assertRaisesRegex(deploy.Failure, r"Synthetic stage failed \(exit 42\)"):
+                    deploy.run(["private-argument"], tmp, progress="Synthetic stage")
+            self.assertNotIn("private", out.getvalue())
+            self.assertNotIn(": done", out.getvalue())
