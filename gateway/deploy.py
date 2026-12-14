@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
 import time
 
 import httpx
@@ -22,13 +23,15 @@ TOOLS = ROOT / "tools" / "wrangler"
 NAME = r"gateway-[0-9a-f]{24}"
 ACCOUNT = r"[0-9a-f]{32}"
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+TOOL_TIMEOUT = 240
+PROGRESS_INTERVAL = 5
 
 
 class Failure(Exception):
     """Only fixed, locally authored messages may be displayed."""
 
 
-def run(args, cwd, *, data=b"", profile=None):
+def run(args, cwd, *, data=b"", profile=None, progress=None):
     # No inherited API endpoint overrides, JS injection, proxy credentials,
     # CF account selection, debug logging or exported deployment secrets.
     allowed = {"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "WINDIR", "COMSPEC",
@@ -44,10 +47,37 @@ def run(args, cwd, *, data=b"", profile=None):
     if profile:
         env.update(HOME=str(profile), USERPROFILE=str(profile), XDG_CONFIG_HOME=str(profile),
                    CLOUDFLARE_AUTH_USE_KEYRING="true" if os.name == "nt" else "false")
-    result = subprocess.run(args, input=data, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, cwd=cwd, env=env, timeout=240)
+    # Never forward raw tool output: auth token, OAuth URLs and registry
+    # credentials can appear in it. Report only fixed stage names and time.
+    done = Event()
+    started = time.monotonic()
+
+    def heartbeat():
+        while not done.wait(PROGRESS_INTERVAL):
+            print(f"{progress}: still working ({int(time.monotonic() - started)}s elapsed)",
+                  flush=True)
+
+    worker = None
+    if progress:
+        print(f"{progress} (timeout {TOOL_TIMEOUT}s)", flush=True)
+        worker = Thread(target=heartbeat, daemon=True)
+        worker.start()
+    try:
+        result = subprocess.run(args, input=data, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, cwd=cwd, env=env,
+                                timeout=TOOL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failure(f"{progress or 'Deployment tool'} timed out after {TOOL_TIMEOUT}s. "
+                      "Check connectivity or browser login. No automatic retry.") from None
+    finally:
+        done.set()
+        if worker is not None:
+            worker.join()
     if result.returncode:
-        raise Failure("Deployment tool failed. Check Node/npm, registry access and Cloudflare login.")
+        raise Failure(f"{progress or 'Deployment tool'} failed (exit {result.returncode}). "
+                      "Check Node/npm, registry access and Cloudflare login.")
+    if progress:
+        print(f"{progress}: done ({time.monotonic() - started:.1f}s)", flush=True)
     return result.stdout.strip()
 
 
@@ -77,7 +107,7 @@ def wrangler(folder, credentials):
         npm_cli = [node, str(entrypoint)]
     run([*npm_cli, "ci", "--ignore-scripts", "--no-fund", "--no-audit", "--prefer-offline",
          "--include=optional", "--registry=https://registry.npmjs.org/",
-         "--userconfig=" + os.devnull], folder)
+         "--userconfig=" + os.devnull], folder, progress="Installing locked Wrangler dependencies")
     entry = folder / "node_modules/wrangler/wrangler-dist/cli.js"
 
     # Keep the user's normal Wrangler login and any legacy profiles separate.
@@ -91,7 +121,8 @@ def wrangler(folder, credentials):
         # the same lock. Never let Wrangler download this at login.
         bindings = private / "native" / "keyring" / "node_modules" / "@napi-rs"
         shutil.copytree(folder / "node_modules" / "@napi-rs", bindings)
-        run([node, "-e", "require('./keyring')"], bindings, profile=profile)
+        run([node, "-e", "require('./keyring')"], bindings, profile=profile,
+            progress="Checking Windows credential backend")
 
     # Only persist the pinned CLI's credential file. Browser login uses
     # Windows Credential Manager encryption, or mode 0600 in a private POSIX
@@ -103,8 +134,19 @@ def wrangler(folder, credentials):
         vault.create(session, vault.load(saved))
 
     def invoke(*args, data=b""):
+        stage = {
+            ("--version",): "Checking Wrangler version",
+            ("whoami", "--json"): "Checking Cloudflare account",
+            ("auth", "token", "--json"): "Checking deployment credential",
+            ("deploy", "--dry-run"): "Checking Worker build",
+            ("deploy",): "Publishing new Worker",
+            ("secret", "bulk"): "Provisioning Worker secrets",
+        }.get(args)
+        if args and args[0] == "login":
+            stage = "Waiting for browser authorization"
         try:
-            return run([node, "--no-warnings", str(entry), *args], folder, data=data, profile=profile)
+            return run([node, "--no-warnings", str(entry), *args], folder, data=data,
+                       profile=profile, progress=stage)
         finally:
             if session.exists():
                 temporary = credentials / (secrets.token_hex(16) + ".bin")
@@ -163,6 +205,7 @@ def cloud(invoke, requested, name):
             raise Failure("Cloudflare refused the request. Check workers.dev, permissions and name.")
         return response.json()["result"]
 
+    print("Checking workers.dev subdomain", flush=True)
     subdomain = api("/subdomain")["subdomain"]
     if not re.fullmatch(LABEL, subdomain) or not re.fullmatch(NAME, name):
         raise Failure("Check your workers.dev subdomain in the dashboard.")
@@ -170,6 +213,7 @@ def cloud(invoke, requested, name):
 
     def reserve():
         # Create-only API. A name collision or ambiguous response is terminal.
+        print("Reserving new Worker name", flush=True)
         created = api("/workers", json={
             "name": name, "logpush": False, "observability": {"enabled": False},
             "subdomain": {"enabled": False, "previews_enabled": False},
@@ -216,6 +260,7 @@ def verify(config):
     path = "/v1/" + config["device"] + "/mcp"
     if not re.fullmatch(rf"https://{NAME}\.{LABEL}\.workers\.dev", origin):
         raise Failure("Verification requires a gateway deployment URL.")
+    print("Verifying published OAuth metadata", flush=True)
     for attempt in range(6):
         if attempt:
             time.sleep(3)
