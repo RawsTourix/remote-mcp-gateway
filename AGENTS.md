@@ -31,3 +31,6 @@
 * Preserve one built-in registration per issuer and exact callbacks from
   client UI. Check code races, owner proof, revocation, cleanup and task
   isolation before changing the authorization or session boundary.
+* For consent, cookie, redirect or CSP changes, also run the isolated
+  [Chromium check](docs/genesis-iii.md#browser-regression). Keep browser
+  tooling out of the agent environment and deployment package.

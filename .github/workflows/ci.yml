@@ -36,7 +36,10 @@ jobs:
       - name: Exercise the actual Worker and Durable Object over loopback TLS
         if: runner.os == 'Linux'
         run: |
-          bash tools/test-workerd.sh
+          python -m pip install -r requirements-browser.txt
+          export CHROMIUM="$(command -v google-chrome)"
+          test -x "$CHROMIUM"
+          bash tools/test-workerd.sh --browser
 
       - name: Build and validate offline wheelhouse
         run: |

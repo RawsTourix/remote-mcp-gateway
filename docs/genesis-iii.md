@@ -91,3 +91,31 @@ changes, retries, other deployments and unwanted traffic. Single-object
 continuous billing at 128 MiB accounts for 10,800 GB-s/day. Two continuously
 active objects could exceed the duration budget. Actual hibernation, usage
 and CPU depend on traffic and deployment. See the [relay model](relay.md).
+
+## Browser regression
+
+A real Chromium test exposed a failure missed by the HTTP client model.
+With no-referrer on the consent document Chromium sent a null Origin on
+form POST, which correctly failed CSRF validation. The form document now
+uses strict-origin to preserve the origin without including the query in
+Referer. The endpoint still rejects null, missing and mismatched origins.
+The redirect itself retains no-referrer. Chromium Headless Shell
+156.0.8078.79 on Linux successfully followed both denial and approval to
+a second loopback TLS listener. The test checked state and issuer, then
+exchanged the approved code with S256. No ChatGPT endpoint participated.
+
+Use a disposable Linux x64 CPython 3.12 environment and a trusted local
+Chromium executable. The optional browser lock adds Playwright, greenlet
+and pyee only to the test environment. Their Linux wheel hashes were
+checked against PyPI release JSON with no active advisories reported.
+The local run used Debian packages checked against the signed trixie
+index. CI uses the Ubuntu runner's browser. The test trusts only the
+additional ephemeral certificate pins, uses a fresh browser context,
+and restricts page navigation to the local fixture. Keep browser debugging,
+tracing and network recording disabled. No browser download is requested.
+
+```sh
+python -m pip install -r requirements-browser.txt
+export CHROMIUM="$(command -v google-chrome)"
+bash tools/test-workerd.sh --browser
+```

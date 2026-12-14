@@ -103,6 +103,9 @@ Enter request ID <strong>${request}</strong> there. Never share your approval co
 <button name="decision" value="approve">Allow access</button></form>
 <p>Expires in five minutes. Close this page if you did not initiate the request.</p></main></html>`,
     {headers:{...headers,"Content-Type":"text/html; charset=utf-8",
+      // no-referrer makes browser form POSTs carry Origin: null. Keep
+      // the exact Origin check and suppress the query in Referer.
+      "Referrer-Policy":"strict-origin",
       "Content-Security-Policy":headers["Content-Security-Policy"].replace(
         "form-action 'self'", "form-action 'self' "+new URL(c.redirectUri).origin),
       "Set-Cookie":"__Host-gateway="+cookie+"; Secure; Path=/; HttpOnly; SameSite=Strict; Max-Age=300"}});

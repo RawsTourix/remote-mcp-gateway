@@ -35,6 +35,7 @@ function fixture() {
   async function browser(){
     const r=await start();
     assert.equal(r.status,200);
+    assert.equal(r.headers.get("Referrer-Policy"),"strict-origin");
     const page=await r.text(), cookie=r.headers.get("Set-Cookie").split(";")[0];
     const id=/ID <strong>([\w-]+)/.exec(page)[1], csrf=/name="csrf" value="([\w-]+)/.exec(page)[1];
     return {id,csrf,consent:(fields={},headers={})=>post("/consent",{decision:"approve",csrf,...fields},
@@ -74,6 +75,7 @@ test("no owner proof, stolen form, CSRF, wrong role, mismatched request and expl
   const {proof}=await (await post("/owner/code",{request:a.id},owner)).json();
   assert.equal((await a.consent({proof},{Cookie:""})).status,400);
   assert.equal((await a.consent({proof},{Origin:"https://evil.invalid"})).status,400);
+  assert.equal((await a.consent({proof},{Origin:"null"})).status,400);
   assert.equal((await a.consent({csrf:b.csrf,proof})).status,400);
   assert.equal((await b.consent({proof})).status,403);
   assert.equal((await a.consent()).status,403);

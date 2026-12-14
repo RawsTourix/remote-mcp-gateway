@@ -14,3 +14,6 @@ if [[ "${1:-}" == "--benchmark" ]]; then
   python -m tests.benchmark
   python -m tests.benchmark --oauth
 fi
+if [[ "${1:-}" == "--browser" ]]; then
+  python -m tests.browser_consent
+fi
