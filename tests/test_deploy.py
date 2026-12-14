@@ -75,7 +75,9 @@ class Deployment(unittest.TestCase):
             self.apply()
             verify.assert_called_once_with(cli.read_config(self.home))
         self.assertEqual([c.args[0] for c in self.api.call_args_list], ["GET", "GET", "POST"])
-        self.assertEqual(self.api.call_args.kwargs["json"], {"name": NAME})
+        self.assertEqual(self.api.call_args.kwargs["json"]["name"], NAME)
+        self.assertFalse(self.api.call_args.kwargs["json"]["logpush"])
+        self.assertFalse(self.api.call_args.kwargs["json"]["subdomain"]["enabled"])
         self.assertFalse(self.api.call_args.kwargs["follow_redirects"])
         self.assertEqual(self.invoke.call_args_list[-2].args, ("deploy",))
         self.assertEqual(self.invoke.call_args.args, ("secret", "bulk"))
@@ -130,7 +132,16 @@ class Deployment(unittest.TestCase):
             self.api.side_effect = [api("GET", "/workers/subdomain"), httpx.Response(status)]
             with self.assertRaises(deploy.Failure):
                 self.apply()
+            self.assertEqual(self.api.call_args.args[0], "POST")
+            (self.home / "deployment.started").unlink()
         self.assertFalse(any(c.args == ("deploy",) for c in self.invoke.call_args_list))
+
+    def test_interrupted_deployment_does_not_retry(self):
+        self.prepare()
+        (self.home / "deployment.started").touch()
+        with self.assertRaises(deploy.Failure):
+            self.apply()
+        self.assertTrue(all(c.args[0] == "GET" for c in self.api.call_args_list))
 
     def test_probe_metadata(self):
         self.prepare()

@@ -90,7 +90,7 @@ function page(c,request,csrf,cookie) {
   // Only constrained identifiers appear in HTML. State stays server-side.
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Remote MCP Gateway</title>
-<main><h1>Connect ChatGPT to ${c.device}?</h1>
+<main><h1>Connect the registered client to ${c.device}?</h1>
 <p>Client <code>${c.clientId}</code> at <strong>${new URL(c.redirectUri).hostname}</strong></p>
 <p><code>${scope}</code> allows listing and using all tools and resources enabled by local policy.
 Approval replaces the previous connection. Only continue if you just started this request.</p>
@@ -103,11 +103,34 @@ Enter request ID <strong>${request}</strong> there. Never share your approval co
 <button name="decision" value="approve">Allow access</button></form>
 <p>Expires in five minutes. Close this page if you did not initiate the request.</p></main></html>`,
     {headers:{...headers,"Content-Type":"text/html; charset=utf-8",
+      "Content-Security-Policy":headers["Content-Security-Policy"].replace(
+        "form-action 'self'", "form-action 'self' "+new URL(c.redirectUri).origin),
       "Set-Cookie":"__Host-gateway="+cookie+"; Secure; Path=/; HttpOnly; SameSite=Strict; Max-Age=300"}});
 }
 
 export class Authorization {
   constructor(ctx,env) { this.ctx=ctx; this.config=profile(env); }
+
+  async alarm() {
+    await this.ctx.blockConcurrencyWhile(async()=>{
+      const db=this.ctx.storage;
+      const s=await db.get("issuer");
+      if(s) await this.save(s,Date.now());
+    });
+  }
+
+  async save(s,now) {
+    // Deadlines are enforced at use too. Alarm delivery may be delayed.
+    const db=this.ctx.storage;
+    s.pending=s.pending.filter(p=>p.until>now);
+    if(s.code?.until<=now) delete s.code;
+    if(s.grant?.until<=now) delete s.grant;
+    for(const [key,r] of Object.entries(s.rates)) if(r.until<=now) delete s.rates[key];
+    const deadlines=[...s.pending,...Object.values(s.rates),s.code,s.grant].filter(Boolean);
+    if(!deadlines.length) return db.delete("issuer");
+    await db.setAlarm(Math.min(...deadlines.map(p=>p.until)));
+    await db.put("issuer",s);
+  }
 
   async fetch(req) {
     const url=new URL(req.url), path=url.pathname, c=this.config;
@@ -122,18 +145,22 @@ export class Authorization {
       return await this.ctx.blockConcurrencyWhile(async()=>{
         const db=this.ctx.storage;
         const now=Date.now();
-        const s=(await db.get(key)) || {pending:[],rates:{}};
+        const stored=await db.get("issuer");
+        const s=stored?.key===key ? stored : {key,pending:[],rates:{}};
         if(path==="/check") {
           const g=s.grant;
           return g && now<g.expires && same(g.access,await hash(auth.slice(7))) ?
             reply({grant:g.id}):fail("invalid_token",401);
         }
-        const rate=s.rates[path] ||= {until:now+60000,count:0};
+        // Failed guesses must not consume the owner's revocation budget.
+        const verifiedOwner=path.startsWith("/owner/") && auth.startsWith("Bearer ") &&
+          same(c.agent,await hash(auth.slice(7)));
+        const rate=s.rates[verifiedOwner ? "paired"+path : path] ||= {until:now+60000,count:0};
         if(rate.until<=now) { rate.count=0; rate.until=now+60000; }
         if(++rate.count>(path==="/authorize"?12:30)) return fail("slow_down",429,{"Retry-After":"60"});
         s.pending=s.pending.filter(p=>p.until>now);
         const result=await this.process(path,fields,auth,req.headers.get("Cookie")||"",s,now);
-        await db.put(key,s);
+        await this.save(s,now);
         return result;
       });
     } catch { return fail("temporarily_unavailable",503); }

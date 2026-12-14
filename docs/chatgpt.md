@@ -88,7 +88,7 @@ callback when it detects RFC 9207 issuer identification. If the URL changed,
 stop the agent with Ctrl+C before linking. Use
 `.\gateway.cmd connect export --home "$HOME\gateway-chat"`,
 supply the final callback and update the Worker's registration following
-the migration instructions. Restart the agent and compare the fields again. Ignore published
+the [migration instructions](migration.md). Restart the agent and compare the fields again. Ignore published
 example redirects. If the form never exposes the real callback, do not guess.
 
 OpenAI supports predefined credentials. Dynamic client registration (DCR)

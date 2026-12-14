@@ -64,3 +64,21 @@ per-role random keys and explicit local grants. It omits mesh discovery,
 automatic installation, background updates and a default remote origin.
 The [personal plugin](https://github.com/RawsTourix/chatgpt-remote-plugin)
 relies on an existing connection. See [client constraints](clients.md).
+
+## Single-owner built-in authorization
+
+The wizard provisions a second, SQLite-backed Authorization object per
+issuer device. The edge serves metadata, isolates the private check route
+and forwards only validated principals to Device. Authorization serializes
+state transitions after bounded form parsing. It has no access to tool
+results. Device owns the WSS connection and the MCP session. A random
+grant identity binds that session and agent-side task records. Refresh
+preserves identity. A fresh grant resets the old session on the next
+authorized call and rebinding clears the previous task set. No device
+key, access token, client secret or OAuth state reaches a tool.
+
+The [issuer decision](issuer.md) explains the constrained registration,
+local approval and replay rules. The original static bearer and external
+introspection branches remain independent choices per device. The
+[deployment wizard](deploy.md) runs separately from the foreground agent.
+The installer needs neither Cloudflare credentials nor an active endpoint.

@@ -24,3 +24,10 @@
 * Test bearer and OAuth separately, including revocation and wrong principals.
   Never retain payloads in Durable Object attachments. Verify the real
   workerd path when modifying serialization, authorization or idle behavior.
+* Keep deployment preparation read-only in Cloudflare. Never use production
+  credentials in tests. Verify the login adapter when upgrading Wrangler.
+  Run `python -m gateway.deploy check`, `npm audit --prefix tools/wrangler`
+  and `python -I tools/test_install.py wheelhouse` with matching locked wheels.
+* Preserve one built-in registration per issuer and exact callbacks from
+  client UI. Check code races, owner proof, revocation, cleanup and task
+  isolation before changing the authorization or session boundary.

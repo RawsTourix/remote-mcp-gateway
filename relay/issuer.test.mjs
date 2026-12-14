@@ -16,6 +16,7 @@ function fixture() {
   const store=new Map();
   let last=Promise.resolve();
   const ctx={storage:{
+    setAlarm:ts=>{ctx.deadline=ts;},delete:k=>store.delete(k),
     get:k=>structuredClone(store.get(k)),put:(k,v)=>store.set(k,structuredClone(v))
   },blockConcurrencyWhile(fn){last=last.then(fn,fn);return last;}};
   const service=new Authorization(ctx,env);
@@ -52,7 +53,7 @@ function fixture() {
       code:url.searchParams.get("code"),code_verifier:verifier};
   }
   const check=(token,device="pc")=>request("/v1/"+device+"/mcp",{headers:{Authorization:"Bearer "+token}});
-  return {post,request,check,ctx,start,browser,code,owner,resource};
+  return {post,request,check,ctx,start,browser,code,owner,resource,service,store};
 }
 
 test("reject cross-origin, lookalike callback, implicit, PKCE downgrade, duplicate and scope confusion",async()=>{
@@ -129,4 +130,17 @@ test("authorization, code, access and refresh expiry, endpoint throttling",async
   assert.equal((await post("/token",{grant_type:"refresh_token",refresh_token:a.refresh_token})).status,400);
   for(let i=0;i<12;i++) assert.equal((await start()).status,200);
   assert.equal((await start()).status,429);
+});
+
+test("garbage collection and reserved capacity for authenticated revocation",async t=>{
+  let now=Date.now();
+  t.mock.method(Date,"now",()=>now);
+  const {post,browser,service,store,owner}=fixture();
+  await browser();
+  for(let i=0;i<31;i++) await post("/owner/revoke",{action:"revoke"},"Bearer "+random());
+  assert.equal((await post("/owner/revoke",{action:"revoke"},owner)).status,200);
+  assert.equal(store.get("issuer").pending.length,0);
+  now+=61000;
+  await service.alarm();
+  assert.equal(store.size,0);
 });

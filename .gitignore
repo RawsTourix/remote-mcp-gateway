@@ -23,3 +23,5 @@ oauth-devices.json
 registration.json
 deployment.json
 previous-oauth.bin
+deployment.started
+cloudflare.bin

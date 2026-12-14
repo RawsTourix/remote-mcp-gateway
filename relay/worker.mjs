@@ -14,11 +14,11 @@ function credentials(env, device) {
     const rows = JSON.parse(env.DEVICES);
     if (!object(rows) || !Object.hasOwn(rows, device)) return;
     const hashes = new Set();
-    for (const row of Object.values(rows)) {
+    for (const [name,row] of Object.entries(rows)) {
       if (!object(row) || ["oauth","client","builtin"].filter(k=>Object.hasOwn(row,k)).length !== 1) return;
       if (Object.hasOwn(row, "builtin")) {
         row.oauth = profile(env);
-        if (hashes.has(row.oauth.secretHash)) return;
+        if (row.oauth.device !== name || hashes.has(row.oauth.secretHash)) return;
         hashes.add(row.oauth.secretHash);
         row.client = "builtin:" + JSON.stringify(row.oauth);
       } else if (Object.hasOwn(row, "oauth")) {
@@ -90,7 +90,7 @@ export default {
     if (issuer) return issuer;
     const publicInfo = metadata(req, env, credentials);
     if (publicInfo) return publicInfo;
-    if (req.headers.has(internalHeader)) return empty(403);
+    if (req.headers.has(internalHeader) || req.headers.has("X-Gateway-Grant")) return empty(403);
     const auth = await authorize(req, env);
     if (auth instanceof Response) return auth;
     if (!auth.agent && auth.row.oauth) {

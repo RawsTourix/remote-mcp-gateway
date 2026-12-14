@@ -68,7 +68,14 @@ def wrangler(folder, credentials):
         shutil.copyfile(TOOLS / file, folder / file)
     expected = json.loads((folder / "package.json").read_bytes())["dependencies"]["wrangler"]
     print("Checking isolated Wrangler", expected, flush=True)
-    run([npm, "ci", "--ignore-scripts", "--no-fund", "--no-audit", "--prefer-offline",
+    npm_cli = [npm]
+    if os.name == "nt":
+        # Avoid invoking cmd.exe with a path controlled by the caller.
+        entrypoint = Path(npm).parent / "node_modules/npm/bin/npm-cli.js"
+        if not entrypoint.is_file():
+            raise Failure(hint)
+        npm_cli = [node, str(entrypoint)]
+    run([*npm_cli, "ci", "--ignore-scripts", "--no-fund", "--no-audit", "--prefer-offline",
          "--include=optional", "--registry=https://registry.npmjs.org/",
          "--userconfig=" + os.devnull], folder)
     entry = folder / "node_modules/wrangler/wrangler-dist/cli.js"
@@ -163,7 +170,11 @@ def cloud(invoke, requested, name):
 
     def reserve():
         # Create-only API. A name collision or ambiguous response is terminal.
-        created = api("/workers", json={"name": name})
+        created = api("/workers", json={
+            "name": name, "logpush": False, "observability": {"enabled": False},
+            "subdomain": {"enabled": False, "previews_enabled": False},
+            "tags": [], "tail_consumers": [],
+        })
         if created.get("name") != name or not created.get("id"):
             raise Failure("Could not confirm Worker creation.")
 
@@ -179,7 +190,10 @@ def prepare(home, args, folder, invoke):
     build_hash = build(folder, invoke, account, name)
     print(f"Proposed MCP URL {origin}/v1/{args.device}/mcp")
     callback = args.callback or input("Paste the exact callback URL shown by ChatGPT: ").strip()
-    connect.validate_callback(callback)
+    try:
+        connect.validate_callback(callback)
+    except ValueError:
+        raise Failure("The callback must be the exact HTTPS redirect URI from ChatGPT.") from None
     home.mkdir(mode=0o700, exist_ok=True)
     vault.check(home, directory=True)
     with cli.lease(home) as acquired:
@@ -253,6 +267,9 @@ def apply(home, folder, invoke):
         print("Create a public Worker and Durable Objects at", origin)
         if not (sys.stdin.isatty() and sys.stdout.isatty()) or input("Type CREATE to publish: ") != "CREATE":
             raise Failure("Cancelled before deployment.")
+        if (home / "deployment.started").exists():
+            raise Failure("Deployment already attempted. Check Cloudflare, then use deploy verify.")
+        vault.create(home / "deployment.started", b"")
         print("Beginning deployment. Check the dashboard if interrupted.", flush=True)
         reserve()
         invoke("deploy")
@@ -291,6 +308,9 @@ def main(argv=None):
             elif args.action == "login":
                 print("Complete Wrangler login in your browser.", flush=True)
                 invoke("login", "--scopes", "account:read", "user:read", "workers_scripts:write")
+                if (not (profile / "cloudflare.bin").is_file() or
+                        json.loads(invoke("whoami", "--json")).get("loggedIn") is not True):
+                    raise Failure("Login incomplete. Check browser access and local callback port 8976.")
                 print("Wrangler login completed.")
             elif args.action == "prepare":
                 prepare(args.home, args, folder, invoke)

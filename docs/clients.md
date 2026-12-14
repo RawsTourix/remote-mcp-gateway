@@ -59,40 +59,7 @@ actual outcome locally before retrying any operation with side effects.
 
 ## ChatGPT, Work and personal plugins on Plus
 
-**Direct connection is unverified. The optional OAuth resource server requires a compatible external issuer.** The [OpenAI help article](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
-lists full custom MCP connections for Business, Enterprise and Edu on the web.
-It does not establish that a particular Plus account can register one.
-[Plugins can run in Chat and Work](https://learn.chatgpt.com/docs/plugins).
-The ability to use a personal plugin does not establish permission to register
-its underlying service. [ChatGPT Remote v2](https://github.com/RawsTourix/chatgpt-remote-plugin)
-contains instructions and expects a separately authorized Desktop Commander
-connection. Installing that skill alone cannot add a transport or credentials.
-
-1. On ChatGPT web, check **Plugins → + → Add custom MCP server** in the
-   intended account. Check workspace permission if applicable. If absent,
-   use the SDK check or a local client above.
-2. Inspect authentication choices before entering credentials. The
-   [custom server guide](https://developers.openai.com/api/docs/guides/custom-mcp-server)
-   lists OAuth, anonymous and mixed authentication. Use only OAuth for
-   this experiment. Provision [issuer and resource settings](oauth.md)
-   before scanning. Do not downgrade to anonymous access. If only the
-   static bearer profile is deployed, use Codex or the SDK instead.
-3. Use a private echo-only device. Configure the public MCP URL, the
-   authorization server and client registration per the UI. Verify the
-   exact redirect URI. Use a static OAuth registration if available,
-   or a provider supporting the client's metadata or registration flow.
-   Pin the resulting client ID and user subject before testing. A dynamic
-   registration that changes the client ID requires updating the binding.
-4. Sign in, scan tools, verify only demo__echo, and create the private
-   plugin if permitted. Select it separately in Chat and Work. Call echo
-   with a random harmless string. Check local results and revocation.
-   A scan occupying the only session may block another client until
-   DELETE or expiry. Do not send tokens through chat or plugin files.
-   Record client version and observed MCP protocol. Stop if the client
-   requires the stateless profile or the account has no registration UI.
-   [OpenAI connection tests](https://developers.openai.com/plugins/deploy/connect-chatgpt).
-
-No copy of the vendor plugin was installed. Its workflow depends on vendor
-tool names and a separately registered connector. A skill manifest cannot
-provision an OAuth application or grant Plus access. General client-side
-approval prompts may remain even after the local operator approves.
+See the [current setup and validation guide](chatgpt.md) for the account
+observations, callback, credential fields, consent, plugin and refresh steps.
+Use [built-in OAuth](issuer.md) for the wizard. The static bearer example
+above is for clients that accept a manually configured token.

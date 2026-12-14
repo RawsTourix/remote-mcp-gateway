@@ -183,6 +183,17 @@ class System(unittest.IsolatedAsyncioTestCase):
                                   data={"token": updated["refresh_token"]}) as res:
             self.assertEqual(res.status, 200)
         await self.rpc("ping", 4, 401)
+        tokens = await authorize(self)
+        refresh["refresh_token"] = tokens.refresh_token
+
+        async def race():
+            async with self.http.post(self.origin + "/token", headers=auth, data=refresh) as res:
+                return res.status, await res.json()
+
+        results = sorted(await asyncio.gather(race(), race()), key=lambda pair: pair[0])
+        self.assertEqual([r[0] for r in results], [200, 400])
+        self.headers["Authorization"] = "Bearer " + results[0][1]["access_token"]
+        await self.rpc("ping", 5, 401)
 
     async def test_sdk_reconnect(self):
         await self.rpc("ping", 0, 503)
