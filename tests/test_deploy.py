@@ -113,6 +113,26 @@ class Deployment(unittest.TestCase):
         self.assertEqual(uploaded, rows)
         self.assertEqual([call.args[0] for call in self.api.call_args_list], ["GET", "GET", "POST"])
 
+    def test_setup_combines_staging_and_starts_only_after_verification(self):
+        cloud_home = self.folder / ".remote-mcp-cloudflare"
+        cloud_home.mkdir(mode=0o700)
+        (cloud_home / "cloudflare.bin").write_bytes(b"synthetic")
+        with patch.object(deploy.Path, "home", return_value=self.folder), \
+                patch.object(deploy, "wrangler", return_value=self.invoke) as stage, \
+                patch.object(deploy, "verify") as verify, \
+                patch.object(deploy.cli, "main", return_value=0) as run_agent, \
+                patch("builtins.input", return_value="CREATE") as prompt:
+            result = deploy.main(["setup", "--home", str(self.home), "--device", "office"])
+            self.assertEqual(result, 0)
+            stage.assert_called_once()
+            verify.assert_called_once_with(cli.read_config(self.home), cimd=True)
+            run_agent.assert_called_once_with(["--home", str(self.home), "run"])
+            prompt.assert_called_once_with("Type CREATE to publish: ")
+            self.assertEqual(deploy.main(["setup", "--home", str(self.home)]), 1)
+            stage.assert_called_once()
+            run_agent.assert_called_once()
+        self.assertEqual([call.args[0] for call in self.api.call_args_list], ["GET", "GET", "POST"])
+
     def test_existing_home_preserved_and_cancel(self):
         self.prepare()
         saved = (self.home / "agent.bin").read_bytes()
