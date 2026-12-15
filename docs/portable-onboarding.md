@@ -149,8 +149,28 @@ encryption. No desktop or shell permissions by default.
 
 The [logging and diagnostics requirements](logging.md) apply throughout
 installation, enrollment, normal operation and recovery. Default console
-output must be actionable and safe; no payloads or secrets at any level.
+output must be actionable and safe. Only explicit local `--debug-full`
+may display tool arguments and results; normal logs, diagnostic exports
+and relay logs exclude payloads, and gateway credentials are never logged.
 Include logging acceptance tests in the release gates.
+
+## Additional lifecycle regression cases
+
+Exercise stale PATH after runtime installation, missing/incompatible runtime,
+download or integrity-check failure, interrupted setup, locked dependency
+cache, and concurrent launches. Keep installer changes isolated, avoid
+elevating the normal agent, and reuse a verified environment without a
+network dependency on routine startup.
+
+Check suspend/resume, Wi-Fi loss, half-open connections and authentication
+rotation during shutdown. Do not change OS sleep settings automatically;
+explain that the computer and agent must be available for remote calls.
+Verify a harmless end-to-end tool round trip rather than equating a
+heartbeat with readiness. Bound output buffers, validate explicit write
+intent for native modifications and keep operational errors distinct from
+local policy denials and client-side restrictions. Use the current
+single-owner architecture; these are regression cases, not new services.
+See [Desktop Commander lifecycle evidence](research/desktop-commander.md#additional-lifecycle-and-diagnostics-evidence).
 
 ## Release gates
 
