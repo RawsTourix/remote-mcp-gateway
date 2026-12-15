@@ -40,9 +40,14 @@ Escape control characters and limit text lengths. Names originating from
 upstreams are untrusted; use validated local alias or optional sanitized
 tool name. Session IDs and credentials are not correlation IDs.
 
-INFO shows lifecycle, important warnings and tool call outcomes; DEBUG
-adds safe technical context, not raw requests or responses. Support WARNING
-and ERROR filtering and a plain console mode. Log tool start, permission
+INFO shows lifecycle, important warnings and tool call outcomes. Support
+WARNING and ERROR filtering and a plain console mode. Every request event
+includes the validated local upstream alias, operation type (e.g. process
+start, process output, file read, file write, directory list), and tool
+name where safely available, in addition to its correlation ID. For generic
+upstreams, use the actual MCP method and tool name, not a guessed semantic
+category derived from tool descriptions or command text. A correlation ID
+alone is not a useful explanation of what happened. Log tool start, permission
 decision, completion/error/cancellation, duration and optional byte counts;
 distinguish gateway policy rejection, user denial and upstream error.
 Long tasks should show start, coarse progress (throttled), cancellation,
@@ -50,16 +55,45 @@ completion and result retrieval without logging payloads. Match events with
 a locally generated noncredential correlation ID. Concurrent operations
 must not corrupt event attribution. No implicit retries of tool calls.
 
+## Operator-selected detail levels
+
+Proposed CLI (names may be refined during implementation):
+
+| Option | Console behavior |
+| --- | --- |
+| Default | Safe lifecycle and call summaries |
+| `--verbose` | Additional stage and dispatch events |
+| `--debug` | Safe technical details and diagnostic categories |
+| `--log-arguments` | Explicit local inspection of call arguments |
+| `--log-results` | Explicit local inspection of call results |
+| `--debug-full` | Debug plus both payload inspection options |
+
+Keep detailed payload inspection separate from the normal event pipeline.
+Before enabling it, warn that tool payloads can contain personal files,
+command text, credentials and other confidential information; require
+explicit acknowledgement. Default to a private interactive console, not
+redirected output, automatic file logging, relay logging or telemetry.
+If persistent payload capture is supported, require a separate explicit
+opt-in, private bounded storage and a retention policy. Exclude capture
+from diagnostic export. Escape terminal control characters and enforce
+bounded rendering; label truncation and offer reviewed local inspection
+rather than silently claiming complete display of oversized/binary results.
+
 ## Privacy and storage
 
-Never record secrets, API keys, invite codes, approval codes, auth headers,
-OAuth codes/state/refresh tokens, raw URLs with query strings, full local
-paths, command lines, environment variables, tool arguments or results,
-file contents, screenshots, raw exception messages or subprocess streams.
-Do not include raw identifiers or upstream names in shareable diagnostics
-without explicit reviewed opt-in. DEBUG never overrides secret exclusions.
-Sensitive data can remain valid long after the event. Never request raw logs
-from users when a minimized diagnostic report suffices.
+Never log gateway-controlled credentials, API keys, approval codes, auth
+headers, OAuth codes/state/refresh tokens or raw authentication traffic,
+regardless of level. Never dump process environment, provider credentials
+or raw infrastructure exceptions. Normal events, DEBUG and diagnostic
+exports exclude command text, full paths, tool arguments/results, file
+contents, screenshots and subprocess streams. Explicit payload inspection
+is the narrow local exception for arguments/results; arbitrary tool
+content can itself contain secrets and cannot be reliably sanitized.
+Prevent known gateway secret values from appearing in any sink, but do
+not promise that arbitrary user secrets are detectable. Do not use
+payload capture with sensitive workloads or a shared/recorded console.
+Sensitive data can remain valid long after an event. Prefer minimized
+diagnostics when sharing logs.
 
 Default to local-only logs. No telemetry upload, cloud log forwarding or
 automatic support submission. Keep any optional file logs in the private
@@ -76,6 +110,43 @@ redacted report with version, runtime, protocol, recent state transitions,
 safe failure counts and test results. Preview locally before explicit
 sharing. Omit identity, hostname, account, address and paths by default.
 No network upload by the command itself.
+
+## Native MCP operation outcomes
+
+The native provider must return structured outcome fields for operations
+whose semantics it owns. Preserve MCP compatibility: use standard
+`isError` for actual tool execution errors, and declare output schemas
+where supported. Distinguish request completion from job lifecycle.
+For a process-like operation, report an opaque job handle, state
+(running/succeeded/failed/cancelled/timed_out/unknown as applicable),
+exit code only after a known exit, and measured duration. A successful
+start returning a running job is not a successful process exit.
+A successful status query may report a failed job; keep the query
+outcome separate from the observed job outcome. Use monotonic timing,
+owned handles and terminal state transitions. A lost connection does not
+establish that a job failed or stopped; preserve unknown when necessary.
+Do not infer exit codes from output text.
+
+The gateway must forward third-party MCP results faithfully and cannot
+guarantee the underlying semantics of arbitrary upstreams. Respect
+structured errors and known schema contracts; otherwise report response
+received, underlying outcome unknown. No automatic arbitrary shell
+capability or expansion of native grants is implied by logging changes.
+
+Illustrative console:
+
+```text
+[12:00:01] INFO  process.start #0042 native/start_process
+[12:00:01] INFO  process.start #0042 returned job #007 | running | 240 ms
+[12:00:04] INFO  process.poll  #0043 native/read_process_output | job #007
+[12:00:04] INFO  process.poll  #0043 returned | job running | 2.4 KiB
+[12:00:09] INFO  process.poll  #0044 native/read_process_output | job #007
+[12:00:09] INFO  process.poll  #0044 returned | job succeeded | exit=0
+[12:00:09] INFO  process.exit  job #007 | runtime 8.2 s
+```
+
+These labels and names illustrate a future provider contract, not existing
+native tool signatures or a measured trace.
 
 ## Workload evidence and derived requirements
 
@@ -129,8 +200,8 @@ Derived requirements:
   Attribute polling and terminal states to the correct job.
 - Render bounded call summaries (tool alias, safe request/job correlation,
   monotonic duration, outcome and numeric payload sizes) instead of
-  persisting payloads. Optional call details belong to separately reviewed
-  local ephemeral inspection, not unrestricted DEBUG or exported logs.
+  persisting payloads by default. Optional call details belong to explicitly
+  enabled local inspection as described above, not exported diagnostics.
 - Record client/protocol/version once at session start or on change;
   avoid repeating unchanged dispatch metadata on each call.
 - Reconnect independently of presence/status reporting. Distinguish
@@ -144,7 +215,7 @@ process-start/poll/exit sequence, a tool reporting a structured failure,
 a response with unknown underlying outcome, and a reconnect storm with
 at least 59 attempts and 91 status-update failures. Preserve bounded log
 storage and verify that no synthetic secret or private payload reaches
-any log sink. This fixture is a regression workload, not a production
+normal logs or diagnostic exports. Test explicit inspection independently. This fixture is a regression workload, not a production
 rate estimate or an assertion that our gateway needs the same presence
 protocol as Desktop Commander.
 
@@ -154,12 +225,17 @@ protocol as Desktop Commander.
   upstream, successful recovery, repeated failures and normal shutdown.
   Verify ordering, attempts, backoff, durations and bounded output.
 - Exercise concurrent tool starts, success, rejection, timeout, cancellation
-  and background task results. Verify independent correlation and no
-  arguments/results in any severity, including DEBUG.
+  and background task results. Verify independent correlation, meaningful
+  operation labels on both request and completion, and structured native
+  outcomes. No arguments/results in normal event sinks, including DEBUG.
 - Inject synthetic secrets into URLs, tool names, exception messages,
   upstream output, command arguments and nested request fields. Assert
-  console, file, relay and exported diagnostics exclude every canary.
-  Exercise escape/control characters, long inputs and log injection.
+  normal console, file, relay and exported diagnostics exclude every canary.
+  Test each explicit payload option separately: only the selected payload
+  is displayed, known gateway secrets stay excluded, no payload reaches
+  regular sinks or exports, and noninteractive capture is refused unless
+  explicitly authorized under the separate capture policy. Exercise
+  escape/control characters, long inputs and log injection.
 - Test rotation, access permissions, disk-full behavior, shutdown flush,
   Windows terminal encodings, redirected output and JSON event parsing.
 - Ensure a revoked or unrelated principal cannot read another deployment's events.
