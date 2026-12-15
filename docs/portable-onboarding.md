@@ -28,6 +28,54 @@ Reuse existing deployment login where possible, without exporting it to
 the enrollment agent. Provider tooling belongs only to the provisioning
 path. No default RawsTourix relay and no dependence on its availability.
 
+## Self-hosting installer experience
+
+One user-facing installation command should drive the full first-run
+workflow, including the provider adapter. The target interface is a
+reviewed release entry point, not a currently published command.
+
+1. Detect supported OS/runtime and install verified dependencies in an
+   isolated environment. Stage pinned Wrangler only in self-host mode.
+2. Check an existing isolated deployment login. If required, initiate
+   Wrangler's official Cloudflare OAuth flow in the browser. Do not ask
+   for passwords or manually copied access tokens. Evaluate device-flow
+   login as a fallback only with a verified supported Wrangler version.
+3. Discover authorized accounts and workers.dev availability. Select an
+   account only when ambiguous; show the proposed Worker name, origin,
+   resources and expected changes before the owner confirms deployment.
+4. Deploy the compatible relay with required Durable Object bindings,
+   secure settings and authorization metadata. Generate distinct device
+   credentials locally, store them in the OS-bound vault and enroll the
+   first device. Keep provider credentials separate from the runtime agent.
+5. Verify discovery, authenticated outbound transport and device readiness.
+   Initially expose only synthetic echo. Show truthful progress, safe
+   errors and explicit recovery instructions for interrupted phases.
+6. Print the exact remote MCP URL, suggested display name, authentication
+   mode and concise client-specific linking instructions. Offer automatic
+   OAuth discovery and CIMD for compatible ChatGPT clients. Never print
+   device keys or provider tokens. Require explicit local authorization
+   of client access; do not claim automatic ChatGPT app creation.
+
+A successful first run should require no separate manually issued npm,
+Wrangler, JSON, verifier-map or OAuth secret commands in the supported
+happy path. Browser/account consent and the client's required connection
+and authorization UI remain user actions. A failed step must not leave
+the user guessing what to do next, and an ambiguous cloud write must
+not be blindly retried. Reuse the installed environment and the paired
+profile on subsequent starts without redeploying.
+
+The infrastructure belongs to the operator, not to a particular AI
+client or physical computer. The initial device is a registration
+within that deployment. Additional invited devices enroll using the
+existing origin and private invitation, without provider tooling or a
+new Worker. Local MCP server configuration and permissions remain a
+separate operation; enrollment does not authorize arbitrary local tools.
+
+References: [Wrangler general commands](https://developers.cloudflare.com/workers/wrangler/commands/general/),
+[Worker deployment](https://developers.cloudflare.com/workers/wrangler/commands/workers/),
+[ChatGPT MCP authentication](https://developers.openai.com/plugins/build/auth).
+Live provider and client compatibility must be verified before release.
+
 ## Portability and infrastructure contract
 
 Accept any explicitly chosen HTTPS origin running a compatible Remote MCP
