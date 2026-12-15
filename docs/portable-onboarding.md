@@ -113,6 +113,13 @@ boundaries should self-host. Do not present shared hosting as guaranteed
 free or unlimited. Apply per-owner/device quotas, admission budgets and
 host-level emergency controls. No desktop or shell permissions by default.
 
+## Operator observability
+
+The [logging and diagnostics requirements](logging.md) apply throughout
+installation, enrollment, normal operation and recovery. Default console
+output must be actionable and safe; no payloads or secrets at any level.
+Include logging acceptance tests in the release gates.
+
 ## Release gates
 
 1. Verify the single-owner simplified setup and live ChatGPT echo before

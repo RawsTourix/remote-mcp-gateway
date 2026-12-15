@@ -37,6 +37,8 @@ See [portable deployment and enrollment requirements](docs/portable-onboarding.m
 - [ ] Durable owner/device registry, atomic invitations and scoped revocation.
 - [ ] One-command client installation without provider tooling for invited users.
 - [ ] Interactive stdio/HTTP server setup and explicit local grants.
+- [ ] [Operator logging and diagnostics](docs/logging.md): readable lifecycle,
+  structured tool outcomes, bounded local storage and privacy-safe export.
 - [ ] Arbitrary authorized Cloudflare account and compatible HTTPS origin.
 - [ ] Independent security review, multi-tenant negative tests, live client
   acceptance and reproducible distribution before advertising availability.
