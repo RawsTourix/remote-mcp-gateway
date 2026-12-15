@@ -57,25 +57,21 @@ must not corrupt event attribution. No implicit retries of tool calls.
 
 ## Operator-selected detail levels
 
-Proposed CLI (names may be refined during implementation):
+Keep the public CLI to two additional logging flags:
 
 | Option | Console behavior |
 | --- | --- |
 | Default | Safe lifecycle and call summaries |
-| `--verbose` | Additional stage and dispatch events |
 | `--debug` | Safe technical details and diagnostic categories |
-| `--log-arguments` | Explicit local inspection of call arguments |
-| `--log-results` | Explicit local inspection of call results |
-| `--debug-full` | Debug plus both payload inspection options |
+| `--debug-full` | Debug plus explicit local inspection of tool arguments and results |
 
 Keep detailed payload inspection separate from the normal event pipeline.
 Before enabling it, warn that tool payloads can contain personal files,
 command text, credentials and other confidential information; require
 explicit acknowledgement. Default to a private interactive console, not
 redirected output, automatic file logging, relay logging or telemetry.
-If persistent payload capture is supported, require a separate explicit
-opt-in, private bounded storage and a retention policy. Exclude capture
-from diagnostic export. Escape terminal control characters and enforce
+Persistent payload capture is out of scope for the initial release.
+Exclude payload inspection from diagnostic export. Escape terminal control characters and enforce
 bounded rendering; label truncation and offer reviewed local inspection
 rather than silently claiming complete display of oversized/binary results.
 
@@ -231,10 +227,9 @@ protocol as Desktop Commander.
 - Inject synthetic secrets into URLs, tool names, exception messages,
   upstream output, command arguments and nested request fields. Assert
   normal console, file, relay and exported diagnostics exclude every canary.
-  Test each explicit payload option separately: only the selected payload
-  is displayed, known gateway secrets stay excluded, no payload reaches
-  regular sinks or exports, and noninteractive capture is refused unless
-  explicitly authorized under the separate capture policy. Exercise
+  Test both flags: only full debug displays payloads, known gateway
+  secrets stay excluded, no payload reaches regular sinks or exports,
+  and full debug refuses noninteractive capture. Exercise
   escape/control characters, long inputs and log injection.
 - Test rotation, access permissions, disk-full behavior, shutdown flush,
   Windows terminal encodings, redirected output and JSON event parsing.
