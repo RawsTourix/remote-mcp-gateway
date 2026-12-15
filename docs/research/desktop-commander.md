@@ -132,3 +132,30 @@ fields, original cloud timeouts or presentation.
   export kill_process, unrestricted commands or policy mutation on a
   workstation. The [native alternative](../native.md) uses process-local
   random handles and fixed profiles. No client-supplied PID is accepted.
+
+## Additional lifecycle and diagnostics evidence
+
+Reviewed 2026-12-15, public pinned client source plus published release
+notes and help articles. No vendor runtime or workstation was accessed.
+The source revision matches the earlier 0.3.6 inventory; the help and
+release pages are mutable, and historical notes do not establish current
+production behavior.
+
+| Source | Observation | Gateway decision |
+| --- | --- | --- |
+| [Launcher README](https://github.com/wonderwhy-er/DesktopCommanderMCP/blob/7dc1199ca663159fe57770a0b8b3ca78b715c908/scripts/remote/README.md), [Windows launcher](https://github.com/wonderwhy-er/DesktopCommanderMCP/blob/7dc1199ca663159fe57770a0b8b3ca78b715c908/scripts/remote/remote-windows.ps1) | Reuses compatible Node, checks downloaded runtime hash, requests approval when missing, refreshes PATH, distinguishes Ctrl+C and errors; normal agent runs without elevation | Reuse runtime detection and recovery principles, not execution of a mutable main-branch script or latest dependency |
+| [Device log](https://github.com/wonderwhy-er/DesktopCommanderMCP/blob/7dc1199ca663159fe57770a0b8b3ca78b715c908/src/remote-device/diagnostics/device-log.ts) | Console interception strips tool payloads from persistent logs; weekday-based rotation, 1 MiB per file and three files per weekday, bounded line sizes and write failures | Independent allowlisted log events, bounded local storage, explicit full console debug only |
+| [Diagnostic report](https://github.com/wonderwhy-er/DesktopCommanderMCP/blob/7dc1199ca663159fe57770a0b8b3ca78b715c908/src/remote-device/diagnostics/report.ts), [redaction](https://github.com/wonderwhy-er/DesktopCommanderMCP/blob/7dc1199ca663159fe57770a0b8b3ca78b715c908/src/remote-device/diagnostics/redact.ts) | Checks versions, network stages, WebSocket/heartbeat, server time and process state; masks common identifiers and credentials | Minimal local health report with DNS/TLS/transport/clock checks and safe export; no arbitrary process inventory or automatic upload |
+| [Remote CLI](https://github.com/wonderwhy-er/DesktopCommanderMCP/blob/main/src/npm-scripts/remote.ts) | Report mode offers local-only option; persisted sessions, logout and sleep flags | Keep report local by default, no extra logging flags; logout/revoke distinct from stopping |
+| [Historical releases](https://github.com/wonderwhy-er/DesktopCommanderMCP/releases) | Documented half-open socket recovery (#520, #528), output buffer bound (#503), parallel-load stalls (#535), explicit overwrite mode (#546), history size cap (#441); indexed later notes mention refresh-token rotation persistence (#710) and concurrent configuration writes (#679) | Regression tests for suspend/resume, parallel calls, bounded output, atomic configuration/token updates, write intent and log rotation; do not infer current defects |
+| [Help: offline](https://desktopcommander.app/help/troubleshooting/remote-cant-find-computer), [issue #661](https://github.com/wonderwhy-er/DesktopCommanderMCP/issues/661) | Availability depends on active agent; a reported online device had failing tool calls | End-to-end synthetic echo and distinct transport/upstream readiness; issue is a user report, not established root cause |
+| [Launcher FAQ](https://desktopcommander.app/help/devices/launcher-faq) | Public help mentions background launcher, ordinary signed-in Windows user and sleep/resume checks | Optional tray/autostart later only if justified; no mandatory GUI or OS power setting modification |
+| [Help: safety checks](https://desktopcommander.app/help/troubleshooting/tool-call-blocked-by-safety-checks), [command denied](https://desktopcommander.app/help/troubleshooting/command-not-allowed) | Client refusal differs from local policy and OS failure | Keep layers distinct; never claim a missing local event proves a client block; never bypass client restrictions |
+
+The installer/diagnostic source files above were inspected at the pinned
+revision; some help pages and newer release details were available only
+through indexed excerpts. Hosted backend implementation, current server
+policies, production delivery guarantees and actual quota accounting are
+not established by these public materials. Do not copy vendor telemetry,
+billing, hosted support, shared account directories or proprietary service
+protocols. Focus on reliable independent self-hosting.
