@@ -68,7 +68,7 @@ profile with appropriate OS permissions. Use bounded rotating storage
 and deletion/export controls. Logging failure (disk full, permission denied)
 must not compromise authorization or prevent emergency stop; emit a safe
 bounded warning without recursive failure. Relay logging is limited to
-operational events/aggregate counts; no cross-tenant event access or
+operational events/aggregate counts; no cross-deployment event access or
 payload persistence. Respect hosting quotas.
 
 Provide a diagnostic export command generating a separate allowlisted,
@@ -91,7 +91,7 @@ No network upload by the command itself.
   Exercise escape/control characters, long inputs and log injection.
 - Test rotation, access permissions, disk-full behavior, shutdown flush,
   Windows terminal encodings, redirected output and JSON event parsing.
-- Ensure a revoked or unrelated tenant cannot read another tenant's events.
+- Ensure a revoked or unrelated principal cannot read another deployment's events.
   Test long-running reconnect and high-call-volume bounds.
 
 Treat user-readable logs and privacy-safe diagnostics as release gates,

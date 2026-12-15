@@ -83,10 +83,11 @@ introspection branches remain independent choices per device. The
 [deployment wizard](deploy.md) runs separately from the foreground agent.
 The installer needs neither Cloudflare credentials nor an active endpoint.
 
-## Proposed portable enrollment
+## Proposed independent self-hosting
 
-The next authorization expansion is specified in
-[portable onboarding](portable-onboarding.md). The existing implementation
-remains single-owner; the proposal separates infrastructure provisioning,
-device admission and tool authorization. Do not treat the proposal as an
-implemented protocol or a security guarantee.
+[Portable onboarding](portable-onboarding.md) defines one-command deployment
+in each user's own Cloudflare account. Keep the existing single-owner model;
+public enrollment, shared tenancy and maintainer-hosted infrastructure are
+out of scope. Reuse tested components and prioritize lifecycle automation,
+Free plan compatibility and secure client linking. The proposal is not an
+implemented protocol or security guarantee.

@@ -1,32 +1,27 @@
 # Genesis IV — portable deployment and enrollment requirements
 
 Status: proposed architecture and release acceptance criteria, not implemented.
-Motivation: an existing operator should be able to invite another user, and
-a new GitHub visitor should be able to self-host without depending on the
-original operator's account, service, domain or credentials.
+Owner decision: distribute the software, not a hosted service. Each user
+deploys and controls their own Worker in their own Cloudflare account.
+No default relay, public enrollment, cross-owner hosting or shared tenancy.
+The project's maintainer does not provision infrastructure for other users.
 
 ## Required user journeys
 
 | Journey | Target interactive entry point | Operator action |
 | --- | --- | --- |
-| Self-host | `remote-mcp-gateway setup` | Authenticate to own Cloudflare account, review deployment and confirm |
-| Join existing infrastructure | `remote-mcp-gateway connect --relay https://gateway.example.org` | Accept enrollment invitation in the private prompt or browser |
+| First installation | `remote-mcp-gateway setup` | Authenticate to own Cloudflare account, review deployment and confirm |
+| Reuse own compatible Worker | Setup/select existing deployment | Verify account, ownership, compatibility and intended changes |
 | Resume paired device | `remote-mcp-gateway run` | None beyond normal local authorization policy |
 | Add local MCP server | `remote-mcp-gateway add` | Review executable/HTTP endpoint, configuration and per-tool grants |
 
 These are proposed interfaces, not working commands or a published package.
-The installer should support a reviewed release and a trusted GitHub
-checkout; evaluate a pinned Python distribution with a single Windows
-entry point (optionally uvx after package publication). No implicit installs
-of unreviewed servers, mutable scripts or network-origin packages.
-
-A joining user must not need a Cloudflare account, npm, Wrangler, Cloudflare
-API token, administrator credentials, manual verifier-map changes, or a new
-Worker. A self-hosting operator will still need appropriate Cloudflare
-account permissions and explicit approval of infrastructure creation.
-Reuse existing deployment login where possible, without exporting it to
-the enrollment agent. Provider tooling belongs only to the provisioning
-path. No default RawsTourix relay and no dependence on its availability.
+Support a reviewed release and trusted GitHub checkout; evaluate a pinned
+Python distribution and single Windows entry point (optionally uvx after
+publication). No implicit installs of unreviewed servers, mutable scripts
+or network-origin packages. Provider tooling is internal to provisioning,
+not required on subsequent starts. Use the isolated provider login when
+appropriate, never exporting it to the runtime agent.
 
 ## Self-hosting installer experience
 
@@ -64,12 +59,12 @@ the user guessing what to do next, and an ambiguous cloud write must
 not be blindly retried. Reuse the installed environment and the paired
 profile on subsequent starts without redeploying.
 
-The infrastructure belongs to the operator, not to a particular AI
-client or physical computer. The initial device is a registration
-within that deployment. Additional invited devices enroll using the
-existing origin and private invitation, without provider tooling or a
-new Worker. Local MCP server configuration and permissions remain a
-separate operation; enrollment does not authorize arbitrary local tools.
+The infrastructure belongs exclusively to its deploying user. The initial
+device is registered within that deployment. Additional devices owned by
+the same user may be considered later, if useful, without introducing a
+public enrollment service or another user's account. Local MCP server
+configuration and permissions remain separate; pairing does not authorize
+arbitrary local tools.
 
 References: [Wrangler general commands](https://developers.cloudflare.com/workers/wrangler/commands/general/),
 [Worker deployment](https://developers.cloudflare.com/workers/wrangler/commands/workers/),
@@ -95,41 +90,24 @@ ownership, deployment plan and ambiguous-write recovery. In-place upgrades
 require a reviewed migration and operator approval. No automatic deletion
 of existing Workers or replacement of account secrets.
 
-## Separate control and data planes
+## Minimal single-owner architecture
 
-Reuse the Python local agent, policy engine, upstream SDK, transport and
-per-device request routing where tests permit. Add a distinct enrollment
-and lifecycle control plane, not another network protocol for MCP.
+Reuse the existing Python agent, policy engine, SDK, outbound WSS transport,
+per-device routing and single-owner authorization where tests permit.
+Review rather than rewrite components unnecessarily. Separate provisioning
+from normal runtime and upstream permissions. No centralized account
+directory, invitations, multi-tenant control plane, public registration
+or shared quota accounting is required for Genesis IV.
 
-Proposed records (identifiers are server-generated and opaque):
-- Host operator: admission and resource policy, invite management and abuse
-  response. Its admin credential is separate from every device and client.
-- Device owner: explicit enrollment, per-device authorization and revocation.
-- Device: unique identity, owner binding, separate agent-key verifier,
-  lifecycle and bounded resource budget.
-- Invitation: issuer, purpose, expiry, intended permissions and one-time
-  consumption. The invitation is not a tool-access credential.
-- Client grant: bound owner/device, authorized client, resource, scope,
-  expiry and revocation state.
-
-The data plane must authorize and route by validated identity, never by an
-untrusted device name or a client annotation. Select a per-device MCP
-endpoint for the initial multi-user release rather than implementing a
-cross-device tool aggregator. Preserve one principal per device session
-and task isolation. Multiple users and devices coexist on a host without
-sharing credentials or each other's catalog or data.
-
-Use durable atomic state transitions for invitation consumption,
-registration, revocation and uniqueness. Default to closed enrollment;
-an operator may issue a short-lived, single-use invitation with a bounded
-device allocation. Open public enrollment is out of scope until dedicated
-abuse controls and resource accounting are independently reviewed.
-Authenticate administrative issuance, expire/reject replayed invitations,
-and keep invitation secrets out of process arguments, URLs, logs and
-diagnostics. Prompt privately or use a reviewed browser flow. The local
-agent generates its own pairing credential and retains it in the OS-bound
-vault. Enrolling a device must never implicitly authorize tool calls.
-Recovery and revocation must be scoped and must not affect other tenants.
+Keep distinct deployment credentials, agent credentials and MCP client
+grants. Bind each to its intended origin and role. Each installation uses
+an independent verifier map and local vault. Registration and revocation
+must be atomic where state is shared, and local policy remains deny by
+default. Preserve request/session/task isolation, explicit consent and
+recovery after connection loss. Support more than one local upstream
+without requiring a new Worker. Multi-device ownership and multi-client
+access are separate optional enhancements; do not assume either is needed
+for the initial release.
 
 ## Client and upstream integration
 
@@ -153,13 +131,19 @@ the remote MCP endpoint.
 
 ## Trust and cost
 
-The shared host operator and Cloudflare can see plaintext in the current
-transport. Logical tenant isolation is not end-to-end encryption and
-does not protect against a malicious hosting operator. Disclose this
-before enrollment; users needing independence or stronger trust
-boundaries should self-host. Do not present shared hosting as guaranteed
-free or unlimited. Apply per-owner/device quotas, admission budgets and
-host-level emergency controls. No desktop or shell permissions by default.
+Target Cloudflare Workers Free with SQLite-backed Durable Objects, no
+mandatory subscription or maintainer-hosted service. Free is subject to
+account-wide request, CPU, Durable Object compute and storage quotas;
+exceeding quotas can interrupt service. Do not automatically enable a
+paid plan. Verify idle WebSocket hibernation, realistic tool call traffic,
+reconnection and authorization overhead; report measured consumption and
+limits rather than promising unlimited free usage. See
+[Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
+and [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+
+Cloudflare can see plaintext in the current transport. Self-hosting avoids
+trusting a separate gateway operator, but does not provide end-to-end
+encryption. No desktop or shell permissions by default.
 
 ## Operator observability
 
@@ -170,27 +154,27 @@ Include logging acceptance tests in the release gates.
 
 ## Release gates
 
-1. Verify the single-owner simplified setup and live ChatGPT echo before
-   expanding its authorization boundary. PR #7 is a candidate, not an
-   acceptance result.
-2. Implement a local mocked multi-user registry and authenticated enrollment
-   with isolated test data, atomic invite redemption and scoped revocation.
-   Independently review the threat model and migration design.
-3. Demonstrate two owners and at least two devices on one isolated native
-   Worker. Cross-owner catalog, calls, task results, sessions, credential
-   reuse, stale grants and forged routing must fail. Exercise races,
-   expiry, storage failure, retries, quotas and reconnect.
-4. Install a clean Windows client without Node/npm or Cloudflare login,
-   enroll it with an invitation, link a local synthetic MCP server, restart
-   without reenrollment, revoke one device and verify the other stays
-   connected. Count commands and human interactions. Test Linux where
-   supported, with no production account or real credentials in CI.
-5. Demonstrate self-hosting in a separate owner-approved test Cloudflare
-   account, custom origin and compatible existing Worker; verify that a
-   wrong origin/version or existing unrelated Worker fails safely.
-6. Verify live ChatGPT and at least one independent supported MCP client
-   using only synthetic tools. Publish reproducible, reviewed release
-   artifacts and a short public quick start only after these gates pass.
+1. Review the single-owner implementation and candidate PR #7, verify
+   automatic discovery, live ChatGPT echo, and refresh/revocation.
+2. Demonstrate a clean Windows first run with one installation command,
+   automatic dependency handling, official Cloudflare browser login,
+   explicit deployment consent and a verified ready MCP endpoint.
+   Count manual actions. Test recoverable failures and safe ambiguous-write
+   handling. No real credentials in CI.
+3. Demonstrate independent deployments in two authorized test accounts or
+   equivalent isolated fixtures; verify that keys, grants and requests
+   cannot cross deployments. Verify arbitrary compatible origins, and
+   refuse wrong account, incompatible version and unrelated existing Worker.
+4. Exercise adding a synthetic stdio/HTTP upstream, denied and allowed
+   tools, restart without redeployment, repair, upgrade and explicit
+   revocation/uninstall. Include logging and secret-canary acceptance tests.
+5. Measure operation against Free plan quotas and verify no paid resources
+   are enabled without explicit user action. Test idle hibernation,
+   reconnect, deadlines and large results.
+6. Verify actual ChatGPT and an independent supported MCP client, complete
+   security review and publish reproducible distribution and short public
+   quick start only after acceptance evidence exists.
 
-Do not claim one-command shared enrollment, multi-user support, a public
-package or production readiness before acceptance evidence exists.
+No public hosted service or multi-owner enrollment is a release goal.
+Do not claim one-command setup, unlimited free usage or production
+readiness before acceptance evidence exists.
