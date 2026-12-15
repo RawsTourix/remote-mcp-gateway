@@ -77,6 +77,77 @@ safe failure counts and test results. Preview locally before explicit
 sharing. Omit identity, hostname, account, address and paths by default.
 No network upload by the command itself.
 
+## Workload evidence and derived requirements
+
+A privately supplied, UUID-pseudonymized Desktop Commander Remote 0.3.6
+journal was analyzed locally as a reference workload. Only aggregate
+measurements and synthetic examples are retained here; the source log,
+commands, paths, identifiers and results are not repository artifacts.
+This is an observational sample, not a benchmark of this gateway.
+
+| Observed metric | Count |
+| --- | ---: |
+| UTF-8 file bytes | 963956 |
+| Timestamped lines | 1036 |
+| Tool calls / completion headers / result records | 211 / 211 / 211 |
+| start_process | 124 |
+| read_process_output | 58 |
+| write_file | 14 |
+| read_file | 10 |
+| list_directory | 5 |
+| Serialized arguments (bytes) | 320113 |
+| Serialized result records (bytes) | 484104 |
+| Serialized dispatch metadata (bytes) | 90681 |
+| Process-still-running messages | 37 |
+| Result text containing a Python traceback | 4 |
+| Channel recreation attempts | 59 |
+| Abnormal socket close 1006 reports | 20 |
+| Subscription timeout reports | 16 |
+| Expired-token reports | 7 |
+| Failed offline-status update reports | 91 |
+
+Arguments plus result records account for about 83.4% of the file.
+These are serialized local-log bytes, not network traffic or Cloudflare
+request counts. The sample has second-resolution time-of-day timestamps
+without dates; do not infer precise request latency or outage durations.
+All completion headers say completed, but some result bodies describe a
+running process or a traceback. No top-level isError field is present in
+the parsed sample. Do not infer operation success from a completion marker.
+Concurrent requests of the same tool have overlapping lifetimes; completion
+headers omit the request identifier, so exact pairing is ambiguous.
+
+Derived requirements:
+- Carry a noncredential local correlation identifier on every call event,
+  including completion, denial, timeout, cancellation and error.
+- Distinguish transport delivery, MCP result (including isError when
+  provided), and actual underlying job/process state. Use an explicit
+  unknown outcome if the provider cannot report it structurally. Never
+  infer exit code from arbitrary output text or classify arbitrary result
+  text as a trusted status message.
+- Distinguish a tool returning a process handle from process completion.
+  For supported jobs, track local job IDs separately from request IDs.
+  Attribute polling and terminal states to the correct job.
+- Render bounded call summaries (tool alias, safe request/job correlation,
+  monotonic duration, outcome and numeric payload sizes) instead of
+  persisting payloads. Optional call details belong to separately reviewed
+  local ephemeral inspection, not unrestricted DEBUG or exported logs.
+- Record client/protocol/version once at session start or on change;
+  avoid repeating unchanged dispatch metadata on each call.
+- Reconnect independently of presence/status reporting. Distinguish
+  authentication, socket, session and status update failures. Aggregate
+  repeat errors; cancel obsolete backoff when the link has already healed.
+  Do not retry a dispatched tool call merely because transport recovered.
+
+Add synthetic fixtures covering at least 211 calls in the observed
+proportions, concurrent same-name calls completed out of order, a
+process-start/poll/exit sequence, a tool reporting a structured failure,
+a response with unknown underlying outcome, and a reconnect storm with
+at least 59 attempts and 91 status-update failures. Preserve bounded log
+storage and verify that no synthetic secret or private payload reaches
+any log sink. This fixture is a regression workload, not a production
+rate estimate or an assertion that our gateway needs the same presence
+protocol as Desktop Commander.
+
 ## Acceptance tests
 
 - Simulate connection loss, close code 1006, timeout, refused auth, degraded
