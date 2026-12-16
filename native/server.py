@@ -93,7 +93,15 @@ def build(workspace, jobs_enabled=False):
         @wraps(fn)
         async def guarded(*args, **kwargs):
             try:
-                return await fn(*args, **kwargs)
+                started = time.monotonic()
+                result = await fn(*args, **kwargs)
+                result["request_state"] = "succeeded"
+                result.setdefault("duration_ms", int((time.monotonic() - started) * 1000))
+                if fn.__name__.startswith("search_"):
+                    result["state"] = ("cancelled" if fn.__name__ == "search_stop" else
+                                       "succeeded" if result.get("done") else "running")
+                result.setdefault("state", "succeeded")
+                return result
             except (KeyError, ValueError, OSError, RuntimeError):
                 raise ValueError("Unavailable, invalid or outside policy") from None
 
@@ -163,7 +171,7 @@ def build(workspace, jobs_enabled=False):
         @tool
         async def job_output(job: str, offset: int = 0) -> dict[str, Any]:
             """Read output starting at a zero-based retained record number."""
-            return jobs.get(job).output(offset)
+            return jobs.output(job, offset)
 
         @tool
         async def job_stop(job: str) -> dict[str, Any]:

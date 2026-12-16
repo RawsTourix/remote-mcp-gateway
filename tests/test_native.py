@@ -141,7 +141,7 @@ class Integration(unittest.IsolatedAsyncioTestCase):
                 "search_stop",
             },
         )
-        self.assertEqual(await self.call("list_files"), {"files": []})
+        self.assertEqual((await self.call("list_files"))["files"], [])
 
     async def test_stdio(self):
         self.assertEqual(await self.launch("--write", "--jobs"), set(NAMES))
@@ -157,10 +157,13 @@ class Integration(unittest.IsolatedAsyncioTestCase):
             (await self.call("read_text", name="demo.txt"))["text"], "test"
         )
         self.assertEqual((await self.call("file_info", name="demo.txt"))["bytes"], 4)
-        search = await self.call("search_start", literal="test")
+        search = {"search": (await self.call("search_start", literal="test"))["search"]}
         self.assertTrue((await self.call("search_next", **search))["matches"])
-        await self.call("search_stop", **(await self.call("search_start", literal="x")))
+        await self.call("search_stop", search=(await self.call("search_start", literal="x"))["search"])
         job = await self.call("job_start", profile="sha256")
+        self.assertEqual(job["state"], "running")
+        self.assertNotIn("exit_code", job)
+        job = {"job": job["job"]}
         self.assertEqual((await self.call("status"))["jobs"], 1)
         await self.call("job_input", **job, data="a")
         await self.call("job_input", **job, data="b", eof=True)
@@ -170,7 +173,11 @@ class Integration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             output["lines"], [hashlib.sha256(x).hexdigest() for x in [b"a", b"ab"]]
         )
+        self.assertEqual(output["state"], "succeeded")
+        self.assertEqual(output["exit_code"], 0)
         await self.call("job_stop", **job)
+        handle = (await self.call("job_start", profile="json"))["job"]
+        self.assertEqual((await self.call("job_stop", job=handle))["state"], "cancelled")
         for tool, args in (
             ("job_start", {"profile": "shell"}),
             ("job_input", {"job": "1", "data": "x"}),
@@ -201,3 +208,4 @@ class Integration(unittest.IsolatedAsyncioTestCase):
         await pool.expire()
         self.assertIsNotNone(live.process.returncode)
         self.assertNotIn(second, pool.jobs)
+        self.assertEqual(pool.output(second, 0)["state"], "timed_out")
