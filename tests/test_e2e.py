@@ -210,7 +210,7 @@ class System(unittest.IsolatedAsyncioTestCase):
                                          stop, tls=self.tls, ready=ready.set))
         self.addAsyncCleanup(self.finish, stop, runner)
         await asyncio.wait_for(ready.wait(), 30)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(aiohttp.ClientConnectionError):
             await probe(self.http, self.origin, "demo", self.client, "0"*32, self.tls)
         await self.handshake()
 

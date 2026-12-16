@@ -13,6 +13,7 @@ from uuid import UUID
 import aiohttp
 
 from .manager import Manager
+from .events import emit
 from . import tasks as background
 
 LIMIT = 1024 * 1024
@@ -78,7 +79,11 @@ async def probe(client, origin, device, token, nonce, tls=None):
         f"{origin}/v1/{device}/probe", ssl=tls or True, allow_redirects=False,
         headers={"Authorization": "Bearer " + token, "X-Gateway-Challenge": nonce}
     ) as res:
-        if res.status != 200 or (await res.json()).get("result") != {"text": nonce}:
+        if res.status != 200:
+            emit("degraded", code=res.status)
+            raise aiohttp.ClientConnectionError("Echo unavailable")
+        raw = await res.content.read(1025)
+        if len(raw) > 1024 or json.loads(raw).get("result") != {"text": nonce}:
             raise RuntimeError("Echo verification failed")
 
 
@@ -263,6 +268,9 @@ async def run(
     url = f"{origin}/v1/{device}/agent"
     headers = {"Authorization": "Bearer " + agent_token}
     delay = 1
+    attempt = 0
+    outage = None
+    clock = asyncio.get_running_loop().time
     async with (
         background.Operations(servers, approve) as operations,
         aiohttp.ClientSession(
@@ -270,7 +278,9 @@ async def run(
         ) as client,
     ):
         while not stop_event.is_set():
-            started = asyncio.get_running_loop().time()
+            started = clock()
+            attempt += 1
+            emit("connecting", attempt=attempt)
             try:
                 async with asyncio.timeout(12):
                     if builtin:
@@ -288,7 +298,7 @@ async def run(
                         return
                     if on_connection:
                         on_connection(True)
-                    print("Relay connected", flush=True)
+                    emit("authenticated", attempt=attempt)
                     nonce = secrets.token_hex(16) if ready else None
                     task = asyncio.create_task(serve(ws, servers, approve, operations, nonce))
                     stop = asyncio.create_task(stop_event.wait())
@@ -296,10 +306,16 @@ async def run(
                         if ready:
                             await probe(client, origin, device, agent_token, nonce, tls)
                             ready()
+                            emit("ready")
+                        if outage is not None:
+                            emit("recovered", outage_ms=int((clock()-outage)*1000), attempt=attempt)
+                        attempt, outage = 0, None
                         await asyncio.wait(
                             (task, stop), return_when=asyncio.FIRST_COMPLETED
                         )
                     finally:
+                        if not stop_event.is_set():
+                            emit("offline", code=ws.close_code)
                         stop.cancel()
                         if on_connection:
                             on_connection(False)
@@ -308,16 +324,30 @@ async def run(
                         await asyncio.gather(task, stop, return_exceptions=True)
             except aiohttp.WSServerHandshakeError as exc:
                 if exc.status in (401, 403):
+                    emit("auth_refused", code=exc.status)
                     raise PermissionError("Pairing rejected") from None
-            except (aiohttp.ClientError, OSError, TimeoutError):
-                pass
+                emit("quota" if exc.status == 429 else "websocket", code=exc.status)
+            except PermissionError:
+                emit("identity_failed")
+                raise
+            except aiohttp.ClientConnectorDNSError:
+                emit("dns")
+            except aiohttp.ClientSSLError:
+                emit("tls")
+            except TimeoutError:
+                emit("timeout")
+            except (aiohttp.ClientError, OSError):
+                emit("websocket")
             if asyncio.get_running_loop().time() - started > 60:
                 delay = 1
             if not stop_event.is_set():
-                print("Relay disconnected. Retrying.", flush=True)
+                outage = outage or started
+                pause = random.uniform(delay / 2, delay)
+                emit("backoff", attempt=attempt+1, delay_ms=int(pause*1000),
+                     outage_ms=int((clock()-outage)*1000))
                 try:
                     await asyncio.wait_for(
-                        stop_event.wait(), random.uniform(delay / 2, delay)
+                        stop_event.wait(), pause
                     )
                 except TimeoutError:
                     delay = min(delay * 2, 30)

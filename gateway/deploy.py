@@ -403,6 +403,9 @@ def main(argv=None):
                 command.add_argument("--callback")
                 command.add_argument("--cimd", action="store_true")
             else:
+                modes = command.add_mutually_exclusive_group()
+                modes.add_argument("--debug", action="store_true")
+                modes.add_argument("--debug-full", action="store_true")
                 command.set_defaults(cimd=True, callback=None)
     args = parser.parse_args(argv)
     try:
@@ -434,7 +437,8 @@ def main(argv=None):
                 if (args.home / "deployment.started").exists():
                     print("Checking existing deployment. No cloud writes.", flush=True)
                     verify(config, cimd=True)
-                    return cli.main(["--home", str(args.home), "run"])
+                    return cli.main(["--home", str(args.home), "run"] + (
+                        ["--debug-full"] if args.debug_full else ["--debug"] if args.debug else []))
                 resume = True
             else:
                 args.device = args.device or "home-pc"
@@ -474,7 +478,8 @@ def main(argv=None):
             print("Keep this window open. In another private terminal, use connect approve "
                   "with this same profile when ChatGPT asks for consent.", flush=True)
             print("Profile:", args.home, flush=True)
-            return cli.main(["--home", str(args.home), "run"])
+            return cli.main(["--home", str(args.home), "run"] + (
+                        ["--debug-full"] if args.debug_full else ["--debug"] if args.debug else []))
         return 0
     except KeyboardInterrupt:
         return 130

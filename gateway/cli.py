@@ -215,7 +215,7 @@ def settings(config):
     print("At consent, run gateway.cmd connect approve with the same profile.", flush=True)
 
 
-async def serve(home):
+async def serve(home, debug=False, full=False):
     from .agent import run
     from .manager import track_sessions
 
@@ -277,7 +277,13 @@ async def serve(home):
                     settings(config)
                 options.update(builtin=builtin, ready=ready)
 
-        with track_sessions() as sessions:
+        from .events import Events
+        keys = [token, hashlib.sha256(token.encode()).hexdigest()]
+        for filename in ("oauth.bin", "previous-oauth.bin"):
+            if (home / filename).is_file():
+                data = json.loads(vault.load(home / filename))
+                keys.extend([data["secret"], data["id"]])
+        with Events(home, keys, debug, full).active(), track_sessions() as sessions:
             async with asyncio.TaskGroup() as tasks:
                 watcher = tasks.create_task(monitor())
                 try:
@@ -343,6 +349,9 @@ def main(argv=None):
         "panel": "open the optional status and stop window",
     }.items():
         commands.add_parser(name, help=description)
+    modes = commands.choices["run"].add_mutually_exclusive_group()
+    modes.add_argument("--debug", action="store_true")
+    modes.add_argument("--debug-full", action="store_true")
     for subparser in commands.choices.values():
         subparser.allow_abbrev = False
     args = parser.parse_args(argv)
@@ -378,7 +387,7 @@ def main(argv=None):
             previous = logging.root.manager.disable
             logging.disable(logging.CRITICAL)
             try:
-                asyncio.run(serve(home))
+                asyncio.run(serve(home, args.debug, args.debug_full))
             finally:
                 logging.disable(previous)
         elif args.command == "panel":

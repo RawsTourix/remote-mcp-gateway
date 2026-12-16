@@ -2,6 +2,7 @@
 
 from importlib import metadata
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -35,7 +36,11 @@ def add_commands(commands):
     commands.add_parser("diagnose", help="print a redacted JSON health report")
     add = commands.add_parser("add", help="register a server with no grants")
     add.add_argument("alias")
-    transport = add.add_mutually_exclusive_group(required=True)
+    transport = add.add_mutually_exclusive_group()
+    transport.add_argument("--import-from", type=Path, help="review one mcpServers entry by alias")
+    transport.add_argument("--native", type=Path, help="dedicated local text workspace")
+    add.add_argument("--write", action="store_true")
+    add.add_argument("--jobs", action="store_true")
     transport.add_argument("--command", dest="program", help="absolute executable path")
     transport.add_argument("--url", help="literal loopback URL with port")
     add.add_argument("--arg", dest="arguments", action="append", default=[],
@@ -73,6 +78,55 @@ def replace_json(path, data):
         Path(filename).unlink(missing_ok=True)
 
 
+def review(args):
+    from .manager import Manager
+    from .cli import distinct_keys
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise Guidance("Use a private terminal to review the server.")
+    if args.arguments or args.sha256 or (not args.native and (args.write or args.jobs)):
+        raise Guidance("Use only the selected transport settings.")
+    if args.import_from:
+        with args.import_from.open("rb") as stream:
+            raw = stream.read(1048577)
+        if len(raw) > 1048576:
+            raise Guidance("Configuration exceeds 1 MiB.")
+        item = json.loads(raw, object_pairs_hook=distinct_keys)["mcpServers"][args.alias]
+        if not isinstance(item, dict):
+            raise Guidance("Expected one MCP server object.")
+        kind = item.pop("type", "http" if "url" in item else "stdio")
+        allowed = {"stdio": {"command", "args"}, "http": {"url"}, "streamable-http": {"url"}}
+        if kind not in allowed or not item or item.keys() - allowed[kind]:
+            raise Guidance("Import only command/args or loopback URL. Remove secrets and extra fields.")
+    elif args.native:
+        from native.files import Workspace
+        root = args.native.absolute()
+        Workspace(root, args.write).close()
+        script = Path(__file__).resolve().parents[1] / "native/server.py"
+        item = dict(command=sys.executable, args=["-I", str(script), "--root", str(root)])
+        if args.write:
+            item["args"].append("--write")
+        if args.jobs:
+            item["args"].append("--jobs")
+    else:
+        value = input("Absolute executable or loopback MCP URL: ").strip()
+        if value.startswith(("https://", "http://")):
+            item = dict(url=value)
+        else:
+            item = dict(command=value, args=[])
+            while value := input("Non-secret argument (blank to finish): "):
+                item["args"].append(value)
+    Manager({args.alias: item}, None)
+    if "command" in item:
+        with Path(item["command"]).open("rb") as stream:
+            item["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    print("Private review. Arguments are stored as plain text. Never include credentials.")
+    print(json.dumps(item, ensure_ascii=True))
+    if input("Type ADD to save without launching or granting tools: ") != "ADD":
+        raise Guidance("Cancelled.")
+    return item
+
+
 def edit(home, config, args, validate, demo):
     from .manager import Manager, _verify_program
 
@@ -106,7 +160,11 @@ def edit(home, config, args, validate, demo):
     elif args.command == "add":
         if args.alias in servers:
             raise Guidance("Alias already registered. Choose another alias.")
-        if args.url is not None:
+        if args.program is None and args.url is None:
+            entry = review(args)
+        elif args.write or args.jobs:
+            raise Guidance("Use --native for workspace options.")
+        elif args.url is not None:
             if args.arguments or args.sha256 is not None:
                 raise Guidance("Arguments and digests require --command.")
             entry = {"url": args.url}
@@ -114,6 +172,10 @@ def edit(home, config, args, validate, demo):
             entry = {"command": args.program, "args": args.arguments}
             if args.sha256 is not None:
                 entry["sha256"] = args.sha256
+            else:
+                Manager({args.alias: entry}, None)
+                with Path(entry["command"]).open("rb") as stream:
+                    entry["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
         servers[args.alias] = entry
         Manager(servers, None)
         if "command" in entry:
@@ -189,6 +251,8 @@ def diagnose(home, read_config, credential, status):
             ok = False
     try:
         vault.check(home, directory=True)
+        from .events import summary
+        report.update(summary(home))
         report["process"] = status(home)
         config = read_config(home)
         report["profile"] = "readable"

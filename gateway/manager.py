@@ -18,6 +18,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import AnyUrl
 
+from . import events
 from .policy import authorize, validate_rule
 
 
@@ -280,6 +281,7 @@ class Manager:
                     uri = str(item.uri)
                     found[uri] = {"name": item.name, "uri": _resource(alias, uri)}
         except Exception:
+            events.emit("degraded", tool=alias)
             # Other servers can still be listed.
             if session is not None:
                 session.closed.set()
@@ -307,6 +309,10 @@ class Manager:
     async def dispatch(
         self, method: str, params: dict, *, timeout=30, progress=None
     ) -> dict:
+        return await events.dispatch(self, method, params, lambda: self._dispatch(
+            method, params, timeout=timeout, progress=progress))
+
+    async def _dispatch(self, method, params, *, timeout, progress):
         if not isinstance(params, dict):
             raise ValueError("invalid params")
         if type(timeout) not in (int, float) or not 0 < timeout <= 900:
@@ -335,7 +341,7 @@ class Manager:
                     action == "ask"
                     and await self.approve(alias, name, copy.deepcopy(args)) is not True
                 ):
-                    raise ValueError("denied")
+                    raise events.Denied("denied")
                 return await self._invoke(server, "tools", name, args, progress)
             if method == "resources/read" and not params.keys() - {"uri", "_meta"}:
                 for alias, server in self.servers.items():
