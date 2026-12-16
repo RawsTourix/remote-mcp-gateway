@@ -29,6 +29,21 @@
 - [ ] Independent review of the restricted issuer and deployment wizard.
 - [ ] Live ChatGPT linking and refresh after exact callback registration.
 
+## Genesis IV • independent self-hosting (proposed)
+
+See [portable deployment and enrollment requirements](docs/portable-onboarding.md).
+
+- [ ] Independent deployment in each user's own Cloudflare account; reuse own compatible Worker.
+- [ ] One-command installation, browser login, deployment, pairing and MCP handoff.
+- [ ] Free-tier compatibility, measured quota consumption and hibernation.
+- [ ] Repair, restart, upgrade and scoped revocation without routine redeployment.
+- [ ] Interactive stdio/HTTP server setup and explicit local grants.
+- [ ] [Operator logging and diagnostics](docs/logging.md): readable lifecycle,
+  structured tool outcomes, bounded local storage and privacy-safe export.
+- [ ] Arbitrary authorized Cloudflare account and compatible HTTPS origin.
+- [ ] Independent security review, cross-deployment negative tests, live client
+  acceptance and reproducible distribution before advertising availability.
+
 ## Release checks requiring an owner
 
 - [ ] Review license and default policy. Check DPAPI under the intended user,
@@ -45,18 +60,8 @@
 1. Add an independently tested stateless 2026-07-28 profile with bounded
    replay state and explicit isolation, preserving compatibility with 1.x.
 2. Verify live issuer interoperability and authorization code flow. Require
-   audience, scopes, per-user routing and revocation before multi-user use.
+   audience, scopes, origin binding and revocation for single-owner deployments.
 3. Evaluate Windows job limits and separate process identities, authenticated
    upstream HTTP, resource quotas and client-specific content restrictions.
 4. Measure live idle billing and cold wake latency. Plan migration to the
    new MCP Tasks extension before upgrading the Python SDK major version.
-
-## Deployment usability
-
-- [x] Report preparation, browser login and publication stages with elapsed-time heartbeats; keep raw subprocess output private.
-
-## Simplified enrollment
-
-- [ ] Verify restricted ChatGPT CIMD and one-command setup on Windows and in live ChatGPT (no manual callback or secret).
-- [ ] Independently review public-client proof, redirect and metadata boundaries before sensitive tools.
-- [ ] Design shared multi-owner/device enrollment and signed package distribution; one-command installation against existing infrastructure remains a separate milestone.
