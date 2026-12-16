@@ -107,3 +107,19 @@ outbound URL fetch is introduced. Owner proof, PKCE, exact resource, token
 rotation and local deny-by-default policy remain mandatory. Use only
 synthetic echo until independent review and live client verification.
 Metadata availability and public authorization traffic can consume quotas.
+
+## Genesis IV operational boundary
+
+The Windows profile uses user DPAPI for credentials and inherited private
+ACLs for settings and events. Use a private user directory. The Wrangler
+session is separate from the device key. Credential Manager can reuse the
+same wrapping key as Wrangler's default profile. A malicious program running
+as this user can access user files, including credentials. Neither pinning
+an executable nor server grants provide OS isolation.
+
+[Full inspection](docs/logging.md) is local, temporary and sensitive.
+Local consent prompts can display arguments. Keep approval and inspection
+out of recordings. The [identity check](docs/architecture.md) depends on
+trusted TLS and control of the account, DNS and relay. A hostile relay
+can observe or fabricate requests within local policy. Do not grant broad
+tools. Revoke OAuth before removing a device or uninstalling locally.

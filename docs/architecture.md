@@ -83,11 +83,27 @@ introspection branches remain independent choices per device. The
 [deployment wizard](deploy.md) runs separately from the foreground agent.
 The installer needs neither Cloudflare credentials nor an active endpoint.
 
-## Proposed independent self-hosting
+## Independent deployment and readiness
 
-[Portable onboarding](portable-onboarding.md) defines one-command deployment
-in each user's own Cloudflare account. Keep the existing single-owner model;
-public enrollment, shared tenancy and maintainer-hosted infrastructure are
-out of scope. Reuse tested components and prioritize lifecycle automation,
-Free plan compatibility and secure client linking. The proposal is not an
-implemented protocol or security guarantee.
+Each installation owns one relay. The default CIMD registration contains
+a pinned ChatGPT client ID, callback and issuer, with no shared client secret.
+Setup closes its temporary Wrangler workspace before starting the agent.
+The runtime does not load the deployment credential. Both run under the
+same OS identity.
+
+For Genesis IV CIMD, GET /v1/DEVICE/identity accepts a fresh 128-bit hex
+X-Gateway-Challenge. The Worker requires both bindings and the exact origin.
+The SHA-256 response covers a compact JSON array containing gateway-iv-1,
+origin, device, challenge, agent verifier and ordered registration object.
+The local agent compares it before sending credentials. This checks shared
+configuration over authenticated TLS. It cannot attest to hostile code
+running under the owner's Cloudflare account.
+
+After WSS authentication the agent POSTs /v1/DEVICE/probe with a second
+challenge and the agent credential. Device requires an idle socket and
+sends a reserved RPC. The agent accepts only the one expected nonce,
+runs the bundled demo in a separate SDK manager and verifies structured
+echo. No user alias, tools, session or retained task can be selected through
+this route. A normal MCP client cannot send gateway/ methods. Readiness
+covers that round trip. OAuth client authorization and each user server
+remain separate checks. See [verification](genesis-iv.md).

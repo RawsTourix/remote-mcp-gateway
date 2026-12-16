@@ -107,7 +107,7 @@ No general conformance or third-party audit is claimed.
 
 ## Restricted ChatGPT CIMD candidate
 
-A separate opt-in built-in registration supports only the documented stable
+The default Windows setup registration supports only the documented stable
 `https://chatgpt.com/oauth/client.json` client and exact
 `https://chatgpt.com/connector_platform_oauth_redirect` callback.
 No DCR, user-supplied URL resolution, redirects, JWT assertions or secret

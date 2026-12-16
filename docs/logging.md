@@ -1,7 +1,25 @@
 # Genesis IV — operator logging and diagnostics
 
-Status: proposed requirements, not implemented. Logging is a cross-cutting
-subsystem for installer, local agent, enrollment, upstream manager and relay.
+## Current implementation
+
+Use `.\gateway.cmd run` for normal operation. Append `--debug` for
+protocol and result sizes or `--debug-full` for private inspection.
+The latter requires interactive streams and typing INSPECT. Payloads are
+escaped, masked and capped at 4096 displayed characters. Never use this
+on a recorded terminal. Third-party secrets may be present.
+
+Agent events use local console time and UTC JSON Lines in the private
+profile. Keep at most five 2 MiB files including the active file.
+With the agent stopped, the owner can archive or remove only events.jsonl
+and its numbered backups. Run `.\gateway.cmd diagnose` for a separate
+local JSON report including safe recent link states and counts from the
+active file. Review it before sharing. No telemetry or automatic upload.
+The installer reports fixed console stages separately. The relay adds no
+application log storage. Programmatic thresholds, fleet reporting and
+configurable retention are outside the current CLI.
+
+The following sections preserve the underlying requirements and examples.
+See [evidence and limitations](genesis-iv.md).
 
 ## User experience
 

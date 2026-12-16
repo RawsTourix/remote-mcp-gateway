@@ -20,7 +20,7 @@
 - [x] Idle WebSocket restoration, OAuth protected resource, mock issuer
   and [TLS verification](docs/genesis-ii.md).
 
-## Genesis III • review candidate
+## Genesis III | merged
 
 - [x] Windows CPython 3.12 and 3.13, locked offline kit, repair and uninstall.
 - [x] Guided provisioning, local server and permission management.
@@ -29,20 +29,20 @@
 - [ ] Independent review of the restricted issuer and deployment wizard.
 - [ ] Live ChatGPT linking and refresh after exact callback registration.
 
-## Genesis IV • independent self-hosting (proposed)
+## Genesis IV | acceptance candidate
 
-See [portable deployment and enrollment requirements](docs/portable-onboarding.md).
-
-- [ ] Independent deployment in each user's own Cloudflare account; reuse own compatible Worker.
-- [ ] One-command installation, browser login, deployment, pairing and MCP handoff.
-- [ ] Free-tier compatibility, measured quota consumption and hibernation.
-- [ ] Repair, restart, upgrade and scoped revocation without routine redeployment.
-- [ ] Interactive stdio/HTTP server setup and explicit local grants.
-- [ ] [Operator logging and diagnostics](docs/logging.md): readable lifecycle,
-  structured tool outcomes, bounded local storage and privacy-safe export.
-- [ ] Arbitrary authorized Cloudflare account and compatible HTTPS origin.
-- [ ] Independent security review, cross-deployment negative tests, live client
-  acceptance and reproducible distribution before advertising availability.
+- [x] One Windows entry point, verified dependencies, per-owner provisioning
+  and reuse of the paired Worker without another cloud write.
+- [x] ChatGPT CIMD, local proof, verification of the relay and synthetic
+  MCP readiness. Independent static and introspection options remain.
+- [x] Explicit native workspace, job outcomes, reviewed stdio/HTTP import,
+  bounded local events and private diagnostics.
+- [x] Recovery tests, account and pairing checks, native runtime and browser
+  tests. See [engineering evidence](docs/genesis-iv.md).
+- [ ] Complete the [owner gates](docs/portable-onboarding.md#release-gates).
+  Record real quota use, idle wake latency and actual client linking.
+- [ ] Independent review and reproducible signed distribution.
+  Worker changes use a separate deployment pending a reviewed migration.
 
 ## Release checks requiring an owner
 

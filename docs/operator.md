@@ -3,8 +3,7 @@
 Run these examples from the trusted checkout after [installation](install.md).
 On Linux or with a prepared virtual environment, replace `.\gateway.cmd` with
 `python -m gateway.cli` and `.\gateway.cmd connect` with `python -m gateway.connect`.
-Keep each profile in a private, local directory outside the checkout. The default
-is `~/.remote-mcp-gateway`. Put `--home PATH` before CLI subcommands, for example
+Keep each profile in a private, local directory outside the checkout. The managed launcher defaults to `~/.remote-mcp-genesis-iv`. Direct Python module commands retain the legacy default, so specify the profile explicitly. Put `--home PATH` before CLI subcommands, for example
 `.\gateway.cmd --home C:\Private\Gateway status`. Use the same profile for every
 step. Keep terminal recording and screen sharing off.
 
@@ -85,7 +84,7 @@ lowercase letters, digits or hyphens. A new server starts with no grants.
 Adapt paths to the verified installation. Repeat `--arg=VALUE` for each
 non-secret argument. Never put tokens or passwords on the command line,
 in URLs or in profile arguments. Supply `--sha256` with a trusted lowercase
-executable digest to pin it. This covers only the executable, excluding scripts
+executable digest to check it against a known release. Otherwise add pins the current binary. This covers only the executable, excluding scripts
 and dependencies. HTTP servers must use a literal loopback address and port.
 Registration validates the configuration without launching or contacting a server.
 
@@ -131,3 +130,27 @@ a local check failed. Re-run the installer for missing dependencies or an
 incompatible SDK, check private profile permissions for invalid state and
 use `check` to locate a missing executable. A healthy local report does
 not verify the relay, client or account.
+
+## Review and import
+
+Stop the agent first. Use a private terminal. Examples for separate aliases
+
+```powershell
+.\gateway.cmd add local
+.\gateway.cmd add notes --native C:\GatewayLab
+.\gateway.cmd grant notes list_files
+.\gateway.cmd add example --import-from C:\Private\mcp.json
+.\gateway.cmd servers
+.\gateway.cmd check
+.\gateway.cmd run
+```
+
+Interactive add accepts an absolute executable and one non-secret argument
+per line, or a literal loopback Streamable HTTP URL. Import selects only
+the specified alias from mcpServers, rejects env, headers and unexpected
+keys, and ignores unrelated entries. Never import secret-bearing arguments.
+Review the escaped data and binary digest before typing ADD. The digest
+pins the executable only. Review scripts and dependencies separately.
+No install, process launch, HTTP connection or grant occurs during import.
+Grant individual upstream names after review. A server can execute arbitrary
+code at discovery once granted. Do not register mutable package launchers.

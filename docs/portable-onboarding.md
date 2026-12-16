@@ -1,6 +1,7 @@
 # Genesis IV — portable deployment and enrollment requirements
 
-Status: proposed architecture and release acceptance criteria, not implemented.
+This document records design targets and owner acceptance gates.
+See [current commands and measured coverage](genesis-iv.md).
 Owner decision: distribute the software, not a hosted service. Each user
 deploys and controls their own Worker in their own Cloudflare account.
 No default relay, public enrollment, cross-owner hosting or shared tenancy.
@@ -10,12 +11,12 @@ The project's maintainer does not provision infrastructure for other users.
 
 | Journey | Target interactive entry point | Operator action |
 | --- | --- | --- |
-| First installation | `remote-mcp-gateway setup` | Authenticate to own Cloudflare account, review deployment and confirm |
+| First installation | `.\setup.cmd` | Authenticate to own Cloudflare account, review deployment and confirm |
 | Reuse own compatible Worker | Setup/select existing deployment | Verify account, ownership, compatibility and intended changes |
-| Resume paired device | `remote-mcp-gateway run` | None beyond normal local authorization policy |
-| Add local MCP server | `remote-mcp-gateway add` | Review executable/HTTP endpoint, configuration and per-tool grants |
+| Resume paired device | `.\gateway.cmd run` | None beyond normal local authorization policy |
+| Add local MCP server | `.\gateway.cmd add ALIAS` | Review executable/HTTP endpoint, configuration and per-tool grants |
 
-These are proposed interfaces, not working commands or a published package.
+The commands above use the Windows checkout. No package publication is implied.
 Support a reviewed release and trusted GitHub checkout; evaluate a pinned
 Python distribution and single Windows entry point (optionally uvx after
 publication). No implicit installs of unreviewed servers, mutable scripts
