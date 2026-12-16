@@ -13,10 +13,10 @@ CALLBACK = "https://client.invalid/return"
 class Memory:
     tokens = None
 
-    def __init__(self, secret):
+    def __init__(self, secret, client=CLIENT, callback=CALLBACK):
         self.info = OAuthClientInformationFull(
-            client_id=CLIENT, client_secret=secret, redirect_uris=[CALLBACK],
-            token_endpoint_auth_method="client_secret_basic", scope="gateway:access",
+            client_id=client, client_secret=secret, redirect_uris=[callback],
+            token_endpoint_auth_method="client_secret_basic" if secret else "none", scope="gateway:access",
             grant_types=["authorization_code", "refresh_token"], response_types=["code"],
         )
 
@@ -33,8 +33,8 @@ class Memory:
         raise AssertionError("unexpected dynamic registration")
 
 
-async def authorize(case):
-    storage = Memory(case.client)
+async def authorize(case, public=None):
+    storage = Memory(None, **public) if public else Memory(case.client)
     async with httpx.AsyncClient(base_url=case.origin, trust_env=False, verify=case.tls) as web:
         async def redirect(url):
             nonlocal result
@@ -50,7 +50,7 @@ async def authorize(case):
             consent = await web.post("/consent", data=form, headers={"Origin": case.origin})
             assert consent.status_code == 303, consent.text
             target = consent.headers["Location"]
-            assert target.startswith(CALLBACK + "?")
+            assert target.startswith((public["callback"] if public else CALLBACK) + "?")
             result = parse_qs(urlsplit(target).query)
             assert result["iss"] == [case.origin]
 

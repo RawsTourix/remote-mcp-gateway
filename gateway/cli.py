@@ -203,7 +203,19 @@ def panel(home):
     root.mainloop()
 
 
-async def serve(home):
+def settings(config):
+    print("MCP CONNECTION SETTINGS")
+    print("----------------------------------------")
+    print("Name: Remote MCP Gateway")
+    print(f"Server URL: {config['origin']}/v1/{config['device']}/mcp")
+    print("Transport: Streamable HTTP")
+    print("Authentication: OAuth 2.0 / ChatGPT CIMD / PKCE S256")
+    print("----------------------------------------")
+    print("Add a remote MCP server in ChatGPT. Select OAuth and CIMD.")
+    print("At consent, run gateway.cmd connect approve with the same profile.", flush=True)
+
+
+async def serve(home, debug=False, full=False):
     from .agent import run
     from .manager import track_sessions
 
@@ -211,12 +223,14 @@ async def serve(home):
         if not acquired:
             raise RuntimeError("already running")
         connected = home / "connected"
+        verified = home / "route.ready"
 
         def on_connection(online):
             if online:
                 connected.touch(mode=0o600)
             else:
                 connected.unlink(missing_ok=True)
+                verified.unlink(missing_ok=True)
 
         on_connection(False)
         marker = home / "stop"
@@ -252,12 +266,35 @@ async def serve(home):
                 pass
             stop.set()
 
-        with track_sessions() as sessions:
+        options = {}
+        if (home / "deployment.json").exists():
+            vault.check(home / "deployment.json")
+            from .connect import cimd_rows, CIMD_MODE
+            plan = json.loads((home / "deployment.json").read_bytes())
+            if plan.get("mode") == CIMD_MODE:
+                if plan.get("protocol") != 1 or not (home / "deployment.started").is_file():
+                    raise operator.Guidance("Complete Genesis IV setup before starting this profile.")
+                builtin = cimd_rows(home)[config["device"]]["builtin"]
+
+                def ready():
+                    verified.touch(mode=0o600)
+                    print("Remote MCP Gateway\nCloudflare Worker: Verified\nLocal agent: Ready")
+                    print("Connection: Established (synthetic MCP echo passed)")
+                    settings(config)
+                options.update(builtin=builtin, ready=ready)
+
+        from .events import Events
+        keys = [token, hashlib.sha256(token.encode()).hexdigest()]
+        for filename in ("oauth.bin", "previous-oauth.bin"):
+            if (home / filename).is_file():
+                data = json.loads(vault.load(home / filename))
+                keys.extend([data["secret"], data["id"]])
+        with Events(home, keys, debug, full).active(), track_sessions() as sessions:
             async with asyncio.TaskGroup() as tasks:
                 watcher = tasks.create_task(monitor())
                 try:
                     await run(config["origin"], config["device"], token,
-                              config["servers"], Confirm(), stop, on_connection=on_connection)
+                              config["servers"], Confirm(), stop, on_connection=on_connection, **options)
                 finally:
                     watcher.cancel()
                     on_connection(False)
@@ -318,6 +355,9 @@ def main(argv=None):
         "panel": "open the optional status and stop window",
     }.items():
         commands.add_parser(name, help=description)
+    modes = commands.choices["run"].add_mutually_exclusive_group()
+    modes.add_argument("--debug", action="store_true")
+    modes.add_argument("--debug-full", action="store_true")
     for subparser in commands.choices.values():
         subparser.allow_abbrev = False
     args = parser.parse_args(argv)
@@ -353,13 +393,16 @@ def main(argv=None):
             previous = logging.root.manager.disable
             logging.disable(logging.CRITICAL)
             try:
-                asyncio.run(serve(home))
+                asyncio.run(serve(home, args.debug, args.debug_full))
             finally:
                 logging.disable(previous)
         elif args.command == "panel":
             panel(home)
         elif args.command == "status":
-            print("Process:", status(home))
+            state = status(home)
+            print("Process:", state)
+            if state == "running, relay connected":
+                print("MCP route:", "echo verified" if (home / "route.ready").exists() else "unverified")
             config = read_config(home)
             if "name" in config:
                 print("Device:", config["name"])

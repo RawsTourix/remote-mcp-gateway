@@ -104,3 +104,23 @@ the profile. Review against [OAuth security BCP](https://www.rfc-editor.org/rfc/
 [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
 and [OpenAI authentication](https://developers.openai.com/plugins/build/auth).
 No general conformance or third-party audit is claimed.
+
+## Restricted ChatGPT CIMD candidate
+
+The default Windows setup registration supports only the documented stable
+`https://chatgpt.com/oauth/client.json` client and exact
+`https://chatgpt.com/connector_platform_oauth_redirect` callback.
+No DCR, user-supplied URL resolution, redirects, JWT assertions or secret
+distribution. The fixed HTTPS metadata document is fetched with a four-second
+deadline and 32 KiB bound, validated for identity, redirect and support for
+`none`, and coalesced/cached for at most 60 seconds (failures for 10 seconds).
+No stale-on-error and no access-token validation cache. The document is
+not fetched for a different client ID or callback. The code and refresh
+requests must identify the same client without Basic or assertion
+credentials. PKCE, paired owner proof, exact resource, scope, deadlines,
+rotation, revocation and local policy remain mandatory. The public client
+ID is not proof that a caller is OpenAI; authorization is still based on
+the user's approval and token possession. See
+[OpenAI CIMD documentation](https://developers.openai.com/plugins/build/auth).
+No production document fetch or live ChatGPT exchange has been verified
+by the isolated regression tests. Echo-only trial pending review.

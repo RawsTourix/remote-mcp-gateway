@@ -43,6 +43,15 @@ class Registration(unittest.TestCase):
         with patch.object(cli, "credential", return_value="x" * 43), self.assertRaises(ValueError):
             connect.register(self.home, self.redirect)
 
+    def test_unverified_owner(self):
+        (self.home/"deployment.json").write_text(json.dumps(dict(protocol=1, mode=connect.CIMD_MODE)))
+        with patch("sys.stdout.isatty", return_value=True), patch("sys.stdin.isatty", return_value=True), patch(
+                "builtins.input", return_value="REVOKE"), patch.object(
+                connect, "check_owner", side_effect=PermissionError), patch.object(httpx, "post") as post:
+            with self.assertRaises(PermissionError):
+                connect.main(["revoke", *self.args])
+            post.assert_not_called()
+
     def test_console_and_owner(self):
         with patch("sys.stdout.isatty", return_value=False), self.assertRaises(SystemExit):
             connect.main(["show", *self.args])

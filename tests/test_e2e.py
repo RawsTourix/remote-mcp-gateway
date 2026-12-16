@@ -31,6 +31,12 @@ class System(unittest.IsolatedAsyncioTestCase):
             from .issuer_client import CLIENT, CALLBACK
             row["builtin"] = dict(origin="https://127.0.0.1:PORT", clientId=CLIENT,
                                   secretHash=row.pop("client"), redirectUri=CALLBACK)
+        if self._testMethodName == "test_cimd":
+            from gateway.connect import CHATGPT_CLIENT, CHATGPT_CALLBACK, CIMD_MODE
+            del row["client"]
+            self.registration = row["builtin"] = dict(
+                clientMode=CIMD_MODE, origin="https://127.0.0.1:PORT",
+                clientId=CHATGPT_CLIENT, redirectUri=CHATGPT_CALLBACK)
         if oauth:
             del row["client"]
             row["oauth"] = {"subject": "test-user", "clientId": "test-client"}
@@ -165,6 +171,13 @@ class System(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(os.getenv("WORKERD"), "requires isolated OAuth Durable Object")
     async def test_builtin(self):
         from .issuer_client import authorize, CLIENT
+        from .issuer_client import CALLBACK
+        from gateway.agent import identity
+        builtin = dict(origin=self.origin, clientId=CLIENT,
+                       secretHash=hashlib.sha256(self.client.encode()).hexdigest(), redirectUri=CALLBACK)
+        await identity(self.http, self.origin, "demo", self.agent, builtin, self.tls)
+        with self.assertRaises(PermissionError):
+            await identity(self.http, self.origin, "demo", self.client, builtin, self.tls)
         tokens = await authorize(self)
         await self.start()
         await probe(self.url, tokens.access_token, tls=self.tls)
@@ -194,6 +207,37 @@ class System(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r[0] for r in results], [200, 400])
         self.headers["Authorization"] = "Bearer " + results[0][1]["access_token"]
         await self.rpc("ping", 5, 401)
+
+    @unittest.skipUnless(os.getenv("WORKERD"), "requires native TLS and isolated metadata")
+    async def test_cimd(self):
+        from .issuer_client import authorize
+        from gateway.connect import CHATGPT_CLIENT, CHATGPT_CALLBACK
+        ready, stop = asyncio.Event(), asyncio.Event()
+        runner = asyncio.create_task(run(
+            self.origin, "demo", self.agent, self.servers, None, stop, tls=self.tls,
+            builtin=dict(self.registration, origin=self.origin), ready=ready.set))
+        self.addAsyncCleanup(self.finish, stop, runner)
+        await asyncio.wait_for(ready.wait(), 30)
+        tokens = await authorize(self, dict(client=CHATGPT_CLIENT, callback=CHATGPT_CALLBACK))
+        await probe(self.url, tokens.access_token, tls=self.tls)
+        await self.handshake()
+        await self.echo(1)
+        async with self.http.post(self.origin + "/owner/revoke",
+                headers={"Authorization":"Bearer " + self.agent}, data={"action":"revoke"}) as res:
+            self.assertEqual(res.status, 200)
+        await self.rpc("ping", 2, 401)
+
+    async def test_ready(self):
+        from gateway.agent import probe
+        ready = asyncio.Event()
+        stop = asyncio.Event()
+        runner = asyncio.create_task(run(self.origin, "demo", self.agent, {}, None,
+                                         stop, tls=self.tls, ready=ready.set))
+        self.addAsyncCleanup(self.finish, stop, runner)
+        await asyncio.wait_for(ready.wait(), 30)
+        with self.assertRaises(aiohttp.ClientConnectionError):
+            await probe(self.http, self.origin, "demo", self.client, "0"*32, self.tls)
+        await self.handshake()
 
     async def test_sdk_reconnect(self):
         await self.rpc("ping", 0, 503)

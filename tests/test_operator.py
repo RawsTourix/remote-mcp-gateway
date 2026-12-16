@@ -16,6 +16,11 @@ from gateway import cli
 from gateway.manager import Manager, track_sessions
 
 
+class Terminal(StringIO):
+    def isatty(self):
+        return True
+
+
 class ProfileTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -33,6 +38,27 @@ class ProfileTests(unittest.TestCase):
 
     def config(self):
         return cli.read_config(self.home)
+
+    def test_import_and_native(self):
+        source = self.home / "servers.json"
+        def save(entry):
+            source.write_text(json.dumps({"mcpServers":{"one":entry}}))
+        with patch("sys.stdin.isatty", return_value=True), patch("tests.test_operator.StringIO", Terminal), patch("builtins.input", return_value="ADD"), patch(
+                "subprocess.Popen") as spawn:
+            save({"command":sys.executable, "env":{"SECRET":"hidden"}})
+            self.invoke("add", "one", "--import-from", str(source), expected=1)
+            save({"command":sys.executable, "args":["-I"]})
+            self.invoke("add", "one", "--import-from", str(source))
+            item = self.config()["servers"]["one"]
+            self.assertIn("sha256", item)
+            self.assertNotIn("tools", item)
+            self.invoke("remove", "one")
+            save({"url":"http://127.0.0.1:18943/mcp"})
+            self.invoke("add", "one", "--import-from", str(source))
+            workspace = self.home / "data"
+            workspace.mkdir(mode=0o700)
+            self.invoke("add", "native", "--native", str(workspace), "--jobs")
+            spawn.assert_not_called()
 
     def test_upgrade_preserves_binding(self):
         self.invoke("configure", "--origin", "https://new.example", "--device", "my-pc")

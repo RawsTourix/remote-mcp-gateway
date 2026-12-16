@@ -1,46 +1,62 @@
 # Remote MCP Gateway
 
-**Genesis III · single-owner review build**. Connect a cloud MCP client to
-local stdio and Streamable HTTP servers through a Worker in your own
-Cloudflare account. Python connects outbound over WSS. No inbound port
-or VPS is required. Cloudflare can see plaintext and usage limits apply.
-Start with echo only. [Read the security boundaries](SECURITY.md).
+**Genesis IV | single-owner acceptance candidate**. Connect remote MCP clients
+to permitted local stdio and Streamable HTTP servers. The Python agent opens
+an outbound WebSocket to your Cloudflare Worker. No developer service, inbound
+port or subscription to this project is required. Cloudflare sees plaintext.
+Account limits and client availability apply. [Review security](SECURITY.md).
 
 ## Windows quick start
 
-Use an ordinary PowerShell terminal in a trusted checkout. Install standard
-CPython 3.12 or 3.13 x64 and Node.js 24 LTS with npm. Check that your
-Cloudflare account has a workers.dev subdomain. Keep the old deployment
-and credentials separate. For a new ChatGPT connection run
+Download and extract a trusted copy of this branch into a **new private local
+folder**. Open ordinary PowerShell there on Windows x64 and run
 
 ```powershell
-.\install.cmd
-.\gateway.cmd deploy login
-.\gateway.cmd deploy prepare --device study --home "$HOME\gateway-chat"
+.\setup.cmd
 ```
 
-Copy the proposed URL into **ChatGPT → Plugins → Add custom MCP server**.
-Choose OAuth and a predefined client. Paste the exact callback from that
-form into the waiting wizard. Review the account and proposed name. The
-next command publishes a new Worker only after you type CREATE.
+1. Confirm installation. Setup detects CPython 3.12/3.13, offers per-user
+   Python 3.13 via WinGet when missing, verifies locked wheels and tests local
+   echo. It can download a temporary hash-pinned Node 24 for provisioning.
+2. Sign in to Cloudflare in the browser. Choose the account if prompted.
+   If the account has no workers.dev subdomain, review the proposed name
+   before typing REGISTER. Check the Worker name and account before CREATE.
+   Setup builds and deploys a new Worker, provisions verifiers and checks
+   discovery, deployment identity, WSS and a synthetic MCP round trip.
+3. Wait for **MCP CONNECTION SETTINGS**. Keep the console open. Add a
+   private remote MCP server in ChatGPT using the displayed Server URL,
+   OAuth and Client ID Metadata Document (CIMD). Never paste a device key.
+   At the consent page open another private PowerShell in the checkout and run
 
-```powershell
-.\gateway.cmd deploy apply --home "$HOME\gateway-chat"
-.\gateway.cmd --home "$HOME\gateway-chat" run
-```
+   ```powershell
+   .\gateway.cmd connect approve
+   ```
 
-Keep the terminal open. In another private terminal in the checkout run
-`.\gateway.cmd connect show --home "$HOME\gateway-chat"`. Enter the fields
-in [ChatGPT](docs/chatgpt.md). At the consent screen run
-`.\gateway.cmd connect approve --home "$HOME\gateway-chat"`. Match the
-request ID and enter the one-time approval code in the same browser.
-Test only `demo__echo`. Stop with Ctrl+C. To invalidate the grant use
-`.\gateway.cmd connect revoke --home "$HOME\gateway-chat"`.
+   Match your browser request ID and enter the one-time proof on your Worker.
+   Ask ChatGPT to call `demo__echo` with a unique phrase. Check the actual
+   tool result and the local call record. [Client details](docs/chatgpt.md).
+4. Stop with Ctrl+C. Repeat `.\setup.cmd` for verified reuse without
+   deployment or use `.\gateway.cmd run`. Retrieve settings at any time
+   with `.\gateway.cmd connect show`. Revoke client access with
+   `.\gateway.cmd connect revoke`.
 
-**Verified locally** with the official Python SDK and native workerd.
-The sessionful MCP profile needs initialization and a session ID. Actual
-ChatGPT Plus and Work linking, account permissions and live provisioning
-remain owner checks. See [evidence](docs/genesis-iii.md).
+### Clean reinstall from an experimental version
+
+Stop the old agent in its own window. Keep the old checkout, profiles,
+credentials and Worker intact. Extract Genesis IV separately and run
+`.\setup.cmd` there. The default profile is `$HOME\.remote-mcp-genesis-iv`.
+If already used, choose a new directory with
+`.\setup.cmd --home "$HOME\gateway-iv-new"` and use that same path with
+`.\gateway.cmd connect approve --home "$HOME\gateway-iv-new"` and
+`.\gateway.cmd --home "$HOME\gateway-iv-new" run`. Link the **new URL**.
+Retire old access separately only after acceptance.
+
+Only echo is initially enabled. To add servers, stop the agent and see
+[reviewed import and grants](docs/operator.md#review-and-import). The default
+issuer accepts ChatGPT only. Other clients can use a separate deployment
+with [predefined registration](docs/deploy.md#prepare), external OAuth or
+the bearer procedure below. The sessionful MCP profile requires initialize.
+See [tested coverage and owner checks](docs/genesis-iv.md).
 
 [Installation and offline repair](docs/install.md) · [Deployment](docs/deploy.md) ·
 [Existing Genesis II upgrade](docs/migration.md) · [Manage tools](docs/operator.md) ·

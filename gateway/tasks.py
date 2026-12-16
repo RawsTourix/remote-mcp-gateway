@@ -9,6 +9,9 @@ import json
 import math
 import re
 import secrets
+import time
+
+from .events import emit
 
 from .manager import Manager
 
@@ -36,6 +39,9 @@ def problem(code, message, **data):
 @dataclass
 class Record:
     ttl: int
+    correlation: str = field(default_factory=lambda: secrets.token_hex(6))
+    last_report: float = 0
+    label: str = ""
     key: str = field(default_factory=lambda: secrets.token_hex(24))
     created: str = field(default_factory=now)
     updated: str = field(default_factory=now)
@@ -61,6 +67,9 @@ class Record:
     async def progress(self, value, total=None, message=None):
         # Never echo arbitrary upstream progress messages into the task list.
         if not self.done.is_set() and math.isfinite(value):
+            if time.monotonic() - self.last_report >= 5:
+                emit("progress", tool=self.label, call=self.correlation, category="tasks")
+                self.last_report = time.monotonic()
             self.message = f"Progress {value:g}"
             if total is not None and math.isfinite(total):
                 self.message += f" of {total:g}"
@@ -70,6 +79,7 @@ class Record:
         if not self.done.is_set():
             self.state, self.message, self.updated = state, message, now()
             self.failure = failure
+            emit("task_end", tool=self.label, call=self.correlation, category="tasks", state=state)
             self.done.set()
 
     def cancel(self):
@@ -184,6 +194,8 @@ class Operations:
         if len(self.running) >= ACTIVE or len(self.records) >= RECORDS:
             return problem(-32000, "Local task capacity reached")
         record = Record(min(ttl, 1200000))
+        record.label = args["name"]
+        emit("submitted", tool=record.label, call=record.correlation, category="tasks")
         self.records[record.key] = record
         record.expiry = asyncio.get_running_loop().call_later(
             record.ttl / 1000, self.expire, record.key
@@ -241,6 +253,7 @@ class Operations:
             return {"result": record.view()}
         if method != "tasks/result":
             raise ValueError
+        emit("retrieve", tool=record.label, call=record.correlation, category="tasks/result")
         await record.done.wait()
         if self.records.get(key) is not record:
             raise ValueError

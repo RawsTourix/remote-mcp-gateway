@@ -1,5 +1,6 @@
 """Single-owner OAuth enrollment. Only digests go to the deployment tool."""
 import argparse
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +12,19 @@ from urllib.parse import parse_qsl, urlsplit
 import httpx
 
 from . import cli, secrets as vault
+
+CHATGPT_CLIENT = "https://chatgpt.com/oauth/client.json"
+CHATGPT_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
+CIMD_MODE = "chatgpt-cimd"
+
+
+def cimd_rows(home):
+    config, agent = profile(home)
+    if (home / "oauth.bin").exists():
+        raise ValueError("Existing confidential registration must remain separate")
+    return {config["device"]: dict(agent=digest(agent), builtin=dict(
+        clientMode=CIMD_MODE, origin=config["origin"],
+        clientId=CHATGPT_CLIENT, redirectUri=CHATGPT_CALLBACK))}
 
 
 def validate_callback(callback: str):
@@ -64,6 +78,14 @@ def register(home: Path, callback: str):
         redirectUri=callback))}
 
 
+async def check_owner(origin, device, agent, builtin):
+    import aiohttp
+    from .agent import identity
+    async with asyncio.timeout(12), aiohttp.ClientSession(
+            trust_env=False, cookie_jar=aiohttp.DummyCookieJar()) as client:
+        await identity(client, origin, device, agent, builtin)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["show", "approve", "revoke", "export"])
@@ -77,6 +99,11 @@ def main(argv=None):
     resource = f"{origin}/v1/{device}/mcp"
     print("Remote MCP Gateway", resource)
     if args.action == "export":
+        path = home / "devices.json"
+        vault.check(path)
+        rows = json.loads(path.read_bytes())
+        if rows.get(device, {}).get("builtin", {}).get("clientMode") == CIMD_MODE:
+            sys.exit("CIMD registration is automatic; do not export a confidential client for this profile.")
         callback = input("Paste the exact callback URL shown by ChatGPT: ")
         validate_callback(callback)
         with cli.lease(home) as acquired:
@@ -98,6 +125,18 @@ def main(argv=None):
             print("Single-device verifier file ready. Review migration instructions before publishing.")
         return
     if args.action == "show":
+        path = home / "devices.json"
+        vault.check(path)
+        rows = json.loads(path.read_bytes())
+        if rows.get(device, {}).get("builtin", {}).get("clientMode") == CIMD_MODE:
+            if rows != cimd_rows(home):
+                raise ValueError("Registration mismatch")
+            cli.settings(config)
+            print("ChatGPT CIMD / gateway:access / PKCE S256")
+            print("No Client ID or secret to copy. Choose Client ID Metadata Document.")
+            print("Issuer", origin, "\nAuthorization URL", origin + "/authorize",
+                  "\nToken URL", origin + "/token", "\nResource", resource)
+            return
         data = registration(home, [origin, device, digest(agent)])
         print("Callback", data["callback"])
         print("Issuer", origin, "\nAuthorization URL", origin + "/authorize",
@@ -116,6 +155,13 @@ def main(argv=None):
         if input("Type REVOKE to invalidate grants and pending requests: ") != "REVOKE":
             sys.exit("Cancelled.")
         route, form = "/owner/revoke", {"action": "revoke"}
+    if (home / "deployment.json").is_file():
+        vault.check(home / "deployment.json")
+        plan = json.loads((home / "deployment.json").read_bytes())
+        if plan.get("mode") == CIMD_MODE:
+            if plan.get("protocol") != 1:
+                raise ValueError("Unsupported deployment")
+            asyncio.run(check_owner(origin, device, agent, cimd_rows(home)[device]["builtin"]))
     response = httpx.post(origin + route, headers={"Authorization": "Bearer " + agent},
                           data=form, trust_env=False, follow_redirects=False, timeout=10)
     response.raise_for_status()

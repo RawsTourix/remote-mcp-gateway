@@ -1,5 +1,8 @@
 # Install the local gateway
 
+For automatic provisioning start with the [Windows quick start](../README.md).
+This page covers standalone environment management.
+
 Use a trusted, complete checkout on a local disk in a directory writable
 only by your Windows account and administrators. Keep the checkout after
 installation. Run from its root in an ordinary PowerShell window.

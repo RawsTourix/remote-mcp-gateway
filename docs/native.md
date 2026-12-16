@@ -49,3 +49,20 @@ Path and size limits favor small predictable operations. General moves,
 recursive directory trees, Office, PDF rendering, arbitrary REPLs and GUI
 work are best delegated to separately reviewed specialized providers.
 See [comparative measurements](research/practical.md) and [risks](../SECURITY.md).
+
+## Managed setup and outcomes
+
+Use `.\gateway.cmd add notes --native C:\GatewayLab` while stopped.
+Optional `--write` and `--jobs` expose additional tools to the local
+manager. Grant each tool separately. list_directories enumerates eligible
+direct children. create_directory requires write mode, refuses replacement
+and creates one child. For file access within that child, register it as
+a separate workspace with explicit grants.
+
+A successful native request includes request_state, state and duration_ms
+in structuredContent. Process start reports running, with a job handle.
+Pass only the handle as the job argument. Poll job_output until finished.
+An exit_code appears only for an observed exit. A successful query can
+return failed, cancelled or timed_out. The last 32 released handles retain
+terminal metadata without output for the provider lifetime. Session loss
+can leave the remote outcome unknown. Tool execution errors use MCP isError.

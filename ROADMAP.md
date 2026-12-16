@@ -20,7 +20,7 @@
 - [x] Idle WebSocket restoration, OAuth protected resource, mock issuer
   and [TLS verification](docs/genesis-ii.md).
 
-## Genesis III • review candidate
+## Genesis III | merged
 
 - [x] Windows CPython 3.12 and 3.13, locked offline kit, repair and uninstall.
 - [x] Guided provisioning, local server and permission management.
@@ -28,6 +28,21 @@
 - [x] SDK discovery and PKCE against the native Worker and task isolation.
 - [ ] Independent review of the restricted issuer and deployment wizard.
 - [ ] Live ChatGPT linking and refresh after exact callback registration.
+
+## Genesis IV | acceptance candidate
+
+- [x] One Windows entry point, verified dependencies, per-owner provisioning
+  and reuse of the paired Worker without another cloud write.
+- [x] ChatGPT CIMD, local proof, verification of the relay and synthetic
+  MCP readiness. Independent static and introspection options remain.
+- [x] Explicit native workspace, job outcomes, reviewed stdio/HTTP import,
+  bounded local events and private diagnostics.
+- [x] Recovery tests, account and pairing checks, native runtime and browser
+  tests. See [engineering evidence](docs/genesis-iv.md).
+- [ ] Complete the [owner gates](docs/portable-onboarding.md#release-gates).
+  Record real quota use, idle wake latency and actual client linking.
+- [ ] Independent review and reproducible signed distribution.
+  Worker changes use a separate deployment pending a reviewed migration.
 
 ## Release checks requiring an owner
 
@@ -45,7 +60,7 @@
 1. Add an independently tested stateless 2026-07-28 profile with bounded
    replay state and explicit isolation, preserving compatibility with 1.x.
 2. Verify live issuer interoperability and authorization code flow. Require
-   audience, scopes, per-user routing and revocation before multi-user use.
+   audience, scopes, origin binding and revocation for single-owner deployments.
 3. Evaluate Windows job limits and separate process identities, authenticated
    upstream HTTP, resource quotas and client-specific content restrictions.
 4. Measure live idle billing and cold wake latency. Plan migration to the

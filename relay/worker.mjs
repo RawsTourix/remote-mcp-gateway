@@ -18,8 +18,11 @@ function credentials(env, device) {
       if (!object(row) || ["oauth","client","builtin"].filter(k=>Object.hasOwn(row,k)).length !== 1) return;
       if (Object.hasOwn(row, "builtin")) {
         row.oauth = profile(env);
-        if (row.oauth.device !== name || hashes.has(row.oauth.secretHash)) return;
-        hashes.add(row.oauth.secretHash);
+        if (row.oauth.device !== name) return;
+        if (row.oauth.secretHash !== undefined) {
+          if (hashes.has(row.oauth.secretHash)) return;
+          hashes.add(row.oauth.secretHash);
+        }
         row.client = "builtin:" + JSON.stringify(row.oauth);
       } else if (Object.hasOwn(row, "oauth")) {
         row.oauth = settings(env, row.oauth);
@@ -46,10 +49,11 @@ const internalHeader = "X-Gateway-Principal";
 async function authorize(req, env, internal = false) {
   const url = new URL(req.url);
   if (url.protocol !== "https:" || req.headers.has("Origin")) return empty(403);
-  const match = /^\/v1\/([a-z0-9-]{1,48})\/(agent|mcp)$/.exec(url.pathname);
+  const match = /^\/v1\/([a-z0-9-]{1,48})\/(agent|mcp|probe)$/.exec(url.pathname);
   if (!match || url.search) return empty(404);
   const [,device,path] = match;
-  const agent = path === "agent";
+  const probe = path === "probe";
+  const agent = path === "agent" || probe;
   const row = credentials(env, device);
   const token = /^Bearer ([\w-]{32,128})$/i.exec(req.headers.get("Authorization") || "");
   let grant;
@@ -77,6 +81,11 @@ async function authorize(req, env, internal = false) {
     for (let i = 0; i < hash.length; i++) diff |= hash.charCodeAt(i) ^ expected.charCodeAt(i);
     if (diff) return empty(401, {"WWW-Authenticate": "Bearer"});
   }
+  if (probe) {
+    const nonce = req.headers.get("X-Gateway-Challenge");
+    if (req.method !== "POST" || !/^[a-f0-9]{32}$/.test(nonce || "")) return empty(400);
+    return {device, agent, row, nonce};
+  }
   if (agent && (req.method !== "GET" || req.headers.get("Upgrade")?.toLowerCase() !== "websocket"))
     return empty(426);
   if (!agent && !["POST", "DELETE"].includes(req.method))
@@ -86,6 +95,18 @@ async function authorize(req, env, internal = false) {
 
 export default {
   async fetch(req, env) {
+    const url = new URL(req.url);
+    const proof = /^\/v1\/([a-z0-9-]{1,48})\/identity$/.exec(url.pathname);
+    if (proof) {
+      const nonce = req.headers.get("X-Gateway-Challenge");
+      const row = credentials(env, proof[1]);
+      if (url.protocol !== "https:" || url.search || req.method !== "GET" ||
+          req.headers.has("Origin") || !/^[a-f0-9]{32}$/.test(nonce || "") ||
+          !row?.builtin || row.oauth.origin !== url.origin ||
+          !env.AUTH_DO || !env.DEVICES_DO) return empty(404);
+      const value = ["gateway-iv-1", url.origin, proof[1], nonce, row.agent, row.builtin];
+      return new Response(await digest(JSON.stringify(value)), {headers: {"Cache-Control":"no-store"}});
+    }
     const issuer = await serveIssuer(req, env, credentials);
     if (issuer) return issuer;
     const publicInfo = metadata(req, env, credentials);
@@ -209,6 +230,18 @@ export class Device {
     const auth = await authorize(req, this.env, true);
     if (auth instanceof Response) return auth;
     if (!this.owns(auth.device)) return empty(403);
+    if (auth.nonce) {
+      if (!this.socket || this.agent !== auth.row.agent || this.client !== auth.row.client)
+        return empty(503);
+      if (this.pending.size || this.session) return empty(409);
+      const id = crypto.randomUUID();
+      const rpc = {jsonrpc:"2.0", id, method:"gateway/probe", params:{nonce:auth.nonce}};
+      return new Promise(resolve => {
+        const timer = setTimeout(() => this.finish(id, empty(504)), this.timeout);
+        this.pending.set(id, {resolve, timer, original:0});
+        this.send(this.encode(id, rpc));
+      });
+    }
     if (auth.agent) {
       auth.owner = await generation(auth.device, auth.row);
       return this.upgrade(auth);

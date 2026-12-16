@@ -34,3 +34,15 @@
 * For consent, cookie, redirect or CSP changes, also run the isolated
   [Chromium check](docs/genesis-iii.md#browser-regression). Keep browser
   tooling out of the agent environment and deployment package.
+
+* Keep CIMD limited to the reviewed exact document and callback, no arbitrary
+  URL fetching. Verify metadata failures, public-client token exchange, owner
+  proof and legacy regressions; do not treat CIMD as client authentication.
+  Test the combined setup flow without any real Cloudflare credentials.
+
+* For Genesis IV use a disposable home, never a live default profile. Keep
+  setup create-only and require proof before sending the agent key. Run
+  test_events, test_deploy, test_operator and native CIMD in workerd.
+  Keep inspection out of conventional logs and diagnostics. Preserve both
+  interactive acknowledgement and test coverage for noninteractive refusal.
+* Update docs/genesis-iv.md with evidence and pending owner acceptance.

@@ -1,18 +1,26 @@
 # Deploy a separate Cloudflare relay
 
-Use the [Windows installer](install.md) and Node.js 24 LTS x64 including npm.
-Wrangler requires Node 22.19.0 or later. Use a trusted Node installation on
-PATH. No global Wrangler or Cloudflare API key is needed. On Linux use
-`python -m gateway.deploy` from the installed environment in place of
-`.\gateway.cmd deploy`.
+Use `.\setup.cmd` for the [default CIMD journey](../README.md).
+Setup keeps its provider session in `~/.remote-mcp-cloudflare-iv` and
+its device profile in `~/.remote-mcp-genesis-iv`. The provider toolchain
+is temporary. Reuse checks discovery and enrollment without provider login.
+The installer can offer to register a missing account-wide subdomain only
+after Cloudflare reports it missing and the owner confirms REGISTER.
+The [subdomain API](https://developers.cloudflare.com/api/workers/subdomains/methods/update/)
+is never called to change an existing name. Avoid concurrent account edits.
 
-In the intended Cloudflare account, open Workers & Pages and check that the
-account already has a [workers.dev subdomain](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/).
-If missing, choose a unique subdomain in the dashboard first. The wizard
-never changes this account-wide setting. Review the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
-and [SQLite Durable Object pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
-before publishing. A public endpoint can consume quota even from unwanted
-requests. This deployment needs no KV, D1, external IdP or custom domain.
+The default is a random new workers.dev name. Use `--name my-new-relay`
+for another unused name and `--account ID` to pin a listed account.
+For a custom domain add `--origin https://mcp.example.org` at creation.
+Attach that domain to the newly named Worker in Cloudflare at the prompt.
+DNS and existing routes are never overwritten by setup. The origin is
+bound to this installation and must match on subsequent connections.
+
+The following **advanced predefined-client** procedure uses separate
+provider credentials, an existing workers.dev subdomain, Node 24 with npm
+and the [local installer](install.md). Linux operators can use
+`python -m gateway.deploy`. Check [limits](https://developers.cloudflare.com/workers/platform/limits/)
+and [SQLite pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
 ## Prepare
 
@@ -52,8 +60,7 @@ Check the account ID and URL. **Typing CREATE starts real publication.**
 The wizard revalidates the configured origin, local credentials and source
 digests, repeats the build and calls the Cloudflare
 [create Worker API](https://developers.cloudflare.com/api/workers/methods/create/)
-first. If reservation fails, it does not call deploy. The only accepted
-names start with `gateway-` followed by 24 random hexadecimal characters.
+first. If reservation fails, it does not call deploy. A collision fails closed.
 No option targets a running Worker. Keep the account free of concurrent
 edits during publication. Reservation, upload and secret provisioning are
 separate operations.
@@ -102,8 +109,27 @@ particular client accepts OAuth.
 * Tooling is pinned in [package-lock.json](../tools/wrangler/package-lock.json).
   Each run stages a fresh npm tree with lifecycle scripts disabled and
   integrity-checked packages, including the Windows keyring binding.
+  The wizard reports fixed stage names, elapsed time every five seconds
+  during subprocess waits, completion and the 240-second tool timeout.
+  Raw npm/Wrangler output remains private because it can contain credentials.
+  A timeout reports the affected stage; it never retries an ambiguous write.
   Recheck with `npm audit --prefix tools/wrangler`,
   `python -m unittest tests.test_deploy -v` and
   `python -m gateway.deploy check`. The automated API tests simulate
   account lookup, reservation, publication, failure and metadata discovery.
   They do not sign into Cloudflare or publish a Worker.
+
+## Resume and upgrade
+
+Repeat `.\setup.cmd` with the same profile. A confirmed local plan
+without a deployment marker can still be published after CREATE. Once
+the marker exists, setup performs verification only. If a write timed out,
+inspect the account before deciding whether to abandon that Worker.
+Never remove the marker to force a retry. A damaged or incomplete profile
+can be preserved while deploying to a fresh `--home`.
+
+Update the checkout while stopped and repeat setup for a compatible local
+upgrade. Use `.\install.cmd --repair` for broken dependencies. A relay
+change requires a new profile and Worker, followed by client relinking
+and explicit retirement of the old deployment. There is no in-place
+cloud overwrite or automated Worker deletion.
