@@ -2,6 +2,13 @@
 // fixture's introspection request and never issues, stores or logs tokens.
 export default {
   async fetch(req, env) {
+    if (req.url === "https://chatgpt.com/oauth/client.json" && req.method === "GET" &&
+        !req.headers.has("Authorization") && !req.headers.has("Cookie"))
+      return Response.json({client_id:req.url,client_name:"Synthetic public client",
+        redirect_uris:["https://chatgpt.com/connector_platform_oauth_redirect"],
+        token_endpoint_auth_method:"private_key_jwt",
+        token_endpoint_auth_methods_supported:["none","private_key_jwt"],
+        grant_types:["authorization_code","refresh_token"], response_types:["code"]});
     if (req.url !== "https://issuer.invalid/introspect" || req.method !== "POST" ||
         req.headers.get("Authorization") !== "Basic " + btoa("resource:test-only") ||
         req.headers.has("Cookie"))

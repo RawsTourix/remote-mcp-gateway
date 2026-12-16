@@ -143,6 +143,20 @@ class Deployment(unittest.TestCase):
             self.apply("no")
         self.assertTrue(all(c.args[0] == "GET" for c in self.api.call_args_list))
 
+    def test_new_account_and_bootstrap_integrity(self):
+        missing = httpx.Response(404, json={"errors":[{"code":10007}]})
+        self.api.side_effect = [missing, httpx.Response(200, json={
+            "success":True, "result":{"subdomain":"private"}})]
+        with self.assertRaises(deploy.MissingSubdomain) as error:
+            deploy.cloud(self.invoke, ACCOUNT, NAME)
+        self.assertEqual(self.api.call_count, 1)
+        error.exception.create("private")
+        self.assertEqual(self.api.call_args.args[0], "PUT")
+        from io import BytesIO
+        with patch.object(deploy.urllib.request, "urlopen", return_value=BytesIO(b"damaged")), patch(
+                "builtins.input", return_value="y"), self.assertRaisesRegex(deploy.Failure, "integrity"):
+            deploy.portable_node(self.folder)
+
     def test_account_and_name_boundaries(self):
         self.args.account = "b" * 32
         with self.assertRaises(deploy.Failure):

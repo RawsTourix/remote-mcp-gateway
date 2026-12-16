@@ -14,6 +14,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from contextlib import ExitStack
 import time
 
 import httpx
@@ -111,10 +112,11 @@ def wrangler(folder, credentials, *, bootstrap=False):
     if bootstrap and os.name == "nt":
         try:
             version = run([node, "--version"], folder) if node else b""
-            if not npm or not re.fullmatch(rb"v(?:22|24)\.\d+\.\d+", version) or (
-                    tuple(map(int, version[1:].split(b"."))) < (22, 19, 0)):
-                node, npm = portable_node(folder)
-        except OSError:
+        except (OSError, Failure):
+            version = b""
+        if (not npm or not (Path(npm).parent / "node_modules/npm/bin/npm-cli.js").is_file()
+                or not re.fullmatch(rb"v(?:22|24)\.\d+\.\d+", version)
+                or tuple(map(int, version[1:].split(b"."))) < (22, 19, 0)):
             node, npm = portable_node(folder)
     if not node or not npm:
         raise Failure(hint)
@@ -123,8 +125,7 @@ def wrangler(folder, credentials, *, bootstrap=False):
             map(int, version[1:].split(b"."))) < (22, 19, 0):
         raise Failure(hint)
 
-    # Reconstruct from verified tarballs each time. npm can reuse its content
-    # cache, but a previous command's executable tree is never trusted.
+    # Reconstruct in a private directory with a fresh cache and no package scripts.
     for file in ("package.json", "package-lock.json"):
         shutil.copyfile(TOOLS / file, folder / file)
     expected = json.loads((folder / "package.json").read_bytes())["dependencies"]["wrangler"]
@@ -208,6 +209,13 @@ def build(folder, invoke, account, name):
     return digest.hexdigest()
 
 
+class MissingSubdomain(Failure):
+    def __init__(self, account, create):
+        super().__init__("No workers.dev subdomain. Use setup or register one in Cloudflare.")
+        self.account = account
+        self.create = create
+
+
 def cloud(invoke, requested, name):
     try:
         identity = json.loads(invoke("whoami", "--json"))
@@ -232,10 +240,19 @@ def cloud(invoke, requested, name):
     print("Cloudflare account", ascii(accounts[requested]), requested)
     base = f"https://api.cloudflare.com/client/v4/accounts/{requested}/workers"
 
-    def api(path, **kwargs):
-        response = httpx.request("POST" if kwargs else "GET", base + path,
+    def api(path, method=None, **kwargs):
+        response = httpx.request(method or ("POST" if kwargs else "GET"), base + path,
                                  headers={"Authorization": "Bearer " + auth["token"]},
                                  follow_redirects=False, timeout=20, trust_env=False, **kwargs)
+        if (path == "/subdomain" and method is None and response.status_code in (400, 404)
+                and [e.get("code") for e in response.json().get("errors", [])] == [10007]):
+            def create(label):
+                if not re.fullmatch(LABEL, label):
+                    raise Failure("Invalid subdomain.")
+                result = api("/subdomain", method="PUT", json={"subdomain": label})
+                if result.get("subdomain") != label:
+                    raise Failure("Check account subdomain before continuing.")
+            raise MissingSubdomain(requested, create)
         if not response.is_success or response.json().get("success") is not True:
             raise Failure("Cloudflare refused the request. Check workers.dev, permissions and name.")
         return response.json()["result"]
@@ -264,6 +281,8 @@ def prepare(home, args, folder, invoke):
     if home.exists() and any(home.iterdir()):
         raise Failure("Use a new empty --home directory. Existing installations are preserved.")
     name = getattr(args, "name", None) or "gateway-" + secrets.token_hex(12)
+    if not re.fullmatch(NAME, name):
+        raise Failure("Choose a lowercase DNS label for the new Worker.")
     account, origin, _ = cloud(invoke, args.account, name)
     cli.validate(origin, args.device)
     build_hash = build(folder, invoke, account, name)
@@ -448,11 +467,13 @@ def main(argv=None):
                             print("Earlier profile detected and preserved:", legacy)
                     except PermissionError:
                         pass
-        with TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp, ExitStack() as locks:
             folder = Path(tmp)
             profile = folder if args.action == "check" else Path.home() / (".remote-mcp-cloudflare-iv" if args.action == "setup" else ".remote-mcp-cloudflare")
             profile.mkdir(mode=0o700, exist_ok=True)
             vault.check(profile, directory=True)
+            if not locks.enter_context(cli.lease(profile)):
+                raise Failure("Deployment in progress. Wait for it to finish.")
             invoke = wrangler(folder, profile, bootstrap=args.action == "setup")
             if args.action == "check":
                 build(folder, invoke, "0" * 32, "gateway-" + "0" * 24)
@@ -468,7 +489,18 @@ def main(argv=None):
                 if not authorized:
                     login(invoke, profile)
                 if not resume:
-                    prepare(args.home, args, folder, invoke)
+                    try:
+                        prepare(args.home, args, folder, invoke)
+                    except MissingSubdomain as missing:
+                        label = "gateway-" + secrets.token_hex(8)
+                        print("Create account-wide workers.dev subdomain", label + ".workers.dev",
+                              "for account", missing.account)
+                        if not (sys.stdin.isatty() and sys.stdout.isatty()) or input(
+                                "Type REGISTER to create the subdomain: ") != "REGISTER":
+                            raise Failure("Subdomain registration cancelled.")
+                        missing.create(label)
+                        args.account = missing.account
+                        prepare(args.home, args, folder, invoke)
                 apply(args.home, folder, invoke)
             elif args.action == "prepare":
                 prepare(args.home, args, folder, invoke)
