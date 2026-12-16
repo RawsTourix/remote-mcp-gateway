@@ -114,7 +114,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual([call.args[0] for call in self.api.call_args_list], ["GET", "GET", "POST"])
 
     def test_setup_combines_staging_and_starts_only_after_verification(self):
-        cloud_home = self.folder / ".remote-mcp-cloudflare"
+        cloud_home = self.folder / ".remote-mcp-cloudflare-iv"
         cloud_home.mkdir(mode=0o700)
         (cloud_home / "cloudflare.bin").write_bytes(b"synthetic")
         with patch.object(deploy.Path, "home", return_value=self.folder), \
@@ -128,9 +128,9 @@ class Deployment(unittest.TestCase):
             verify.assert_called_once_with(cli.read_config(self.home), cimd=True)
             run_agent.assert_called_once_with(["--home", str(self.home), "run"])
             prompt.assert_called_once_with("Type CREATE to publish: ")
-            self.assertEqual(deploy.main(["setup", "--home", str(self.home)]), 1)
+            self.assertEqual(deploy.main(["setup", "--home", str(self.home)]), 0)
             stage.assert_called_once()
-            run_agent.assert_called_once()
+            self.assertEqual(run_agent.call_count, 2)
         self.assertEqual([call.args[0] for call in self.api.call_args_list], ["GET", "GET", "POST"])
 
     def test_existing_home_preserved_and_cancel(self):

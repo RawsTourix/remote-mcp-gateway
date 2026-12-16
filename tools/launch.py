@@ -13,4 +13,7 @@ elif sys.argv[1:2] == ["-m"]:
         sys.exit("Expected gateway.cli, gateway.connect or gateway.deploy")
     module = sys.argv[2]
     del sys.argv[1:3]
+if "--home" not in sys.argv and not any(a.startswith("--home=") for a in sys.argv):
+    if module == "gateway.cli" or module == "gateway.connect":
+        sys.argv[1:1] = ["--home", str(Path.home() / ".remote-mcp-genesis-iv")]
 runpy.run_module(module, run_name="__main__", alter_sys=True)

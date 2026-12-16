@@ -203,6 +203,18 @@ def panel(home):
     root.mainloop()
 
 
+def settings(config):
+    print("MCP CONNECTION SETTINGS")
+    print("----------------------------------------")
+    print("Name: Remote MCP Gateway")
+    print(f"Server URL: {config['origin']}/v1/{config['device']}/mcp")
+    print("Transport: Streamable HTTP")
+    print("Authentication: OAuth 2.0 / ChatGPT CIMD / PKCE S256")
+    print("----------------------------------------")
+    print("Add a remote MCP server in ChatGPT. Select OAuth and CIMD.")
+    print("At consent, run gateway.cmd connect approve with the same profile.", flush=True)
+
+
 async def serve(home):
     from .agent import run
     from .manager import track_sessions
@@ -252,12 +264,25 @@ async def serve(home):
                 pass
             stop.set()
 
+        options = {}
+        if (home / "deployment.started").exists():
+            from .connect import cimd_rows, CIMD_MODE
+            plan = json.loads((home / "deployment.json").read_bytes())
+            if plan.get("mode") == CIMD_MODE and plan.get("protocol") == 1:
+                builtin = cimd_rows(home)[config["device"]]["builtin"]
+
+                def ready():
+                    print("Remote MCP Gateway\nCloudflare Worker: Verified\nLocal agent: Ready")
+                    print("Connection: Established (synthetic MCP echo passed)")
+                    settings(config)
+                options.update(builtin=builtin, ready=ready)
+
         with track_sessions() as sessions:
             async with asyncio.TaskGroup() as tasks:
                 watcher = tasks.create_task(monitor())
                 try:
                     await run(config["origin"], config["device"], token,
-                              config["servers"], Confirm(), stop, on_connection=on_connection)
+                              config["servers"], Confirm(), stop, on_connection=on_connection, **options)
                 finally:
                     watcher.cancel()
                     on_connection(False)

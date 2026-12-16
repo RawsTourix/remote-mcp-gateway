@@ -3,6 +3,8 @@
 import asyncio
 import json
 import random
+import hashlib
+import secrets
 import re
 from contextlib import AsyncExitStack
 from urllib.parse import urlsplit
@@ -59,7 +61,28 @@ def encode(key, payload):
     return serialize(error(-32002, "Invalid or oversized result"))
 
 
-async def serve(ws, servers, approve, operations=None):
+async def identity(client, origin, device, token, builtin, tls=None):
+    nonce = secrets.token_hex(16)
+    verifier = hashlib.sha256(token.encode()).hexdigest()
+    value = ["gateway-iv-1", origin, device, nonce, verifier, builtin]
+    expected = hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
+    async with client.get(f"{origin}/v1/{device}/identity", ssl=tls or True,
+                          allow_redirects=False, headers={"X-Gateway-Challenge": nonce}) as res:
+        if res.status != 200 or not secrets.compare_digest(
+                await res.content.readexactly(64), expected.encode()):
+            raise PermissionError("Unverified relay")
+
+
+async def probe(client, origin, device, token, nonce, tls=None):
+    async with asyncio.timeout(32), client.post(
+        f"{origin}/v1/{device}/probe", ssl=tls or True, allow_redirects=False,
+        headers={"Authorization": "Bearer " + token, "X-Gateway-Challenge": nonce}
+    ) as res:
+        if res.status != 200 or (await res.json()).get("result") != {"text": nonce}:
+            raise RuntimeError("Echo verification failed")
+
+
+async def serve(ws, servers, approve, operations=None, challenge=None):
     """Sequence gaps or malformed control frames invalidate the whole socket."""
     owner = None
     enabled = False
@@ -144,6 +167,18 @@ async def serve(ws, servers, approve, operations=None):
                 or not isinstance(method, str)
             ):
                 break
+            if method == "gateway/probe":
+                if not challenge or params != {"nonce": challenge} or rpc.get("id") != key:
+                    break
+                from .cli import demo_server
+                async with Manager({"demo": demo_server()}, None) as check:
+                    reply = await check.dispatch("tools/call", {
+                        "name": "demo__echo", "arguments": {"text": challenge}})
+                if reply.get("isError") or reply.get("structuredContent") != {"text": challenge}:
+                    break
+                await ws.send_str(encode(key, {"result": {"text": challenge}}))
+                challenge = None
+                continue
             if operations and operations.names:
                 if owner is None or (method == "initialize" and manager is None):
                     owner = frame.get("owner")
@@ -205,6 +240,8 @@ async def run(
     on_connection=None,
     *,
     tls=None,
+    builtin=None,
+    ready=None,
 ):
     parsed = urlsplit(origin)
     if (
@@ -236,6 +273,8 @@ async def run(
             started = asyncio.get_running_loop().time()
             try:
                 async with asyncio.timeout(12):
+                    if builtin:
+                        await identity(client, origin, device, agent_token, builtin, tls)
                     ws = await client.ws_connect(
                         url,
                         headers=headers,
@@ -250,9 +289,13 @@ async def run(
                     if on_connection:
                         on_connection(True)
                     print("Relay connected", flush=True)
-                    task = asyncio.create_task(serve(ws, servers, approve, operations))
+                    nonce = secrets.token_hex(16) if ready else None
+                    task = asyncio.create_task(serve(ws, servers, approve, operations, nonce))
                     stop = asyncio.create_task(stop_event.wait())
                     try:
+                        if ready:
+                            await probe(client, origin, device, agent_token, nonce, tls)
+                            ready()
                         await asyncio.wait(
                             (task, stop), return_when=asyncio.FIRST_COMPLETED
                         )

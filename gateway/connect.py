@@ -122,6 +122,7 @@ def main(argv=None):
         if rows.get(device, {}).get("builtin", {}).get("clientMode") == CIMD_MODE:
             if rows != cimd_rows(home):
                 raise ValueError("Registration mismatch")
+            cli.settings(config)
             print("ChatGPT CIMD / gateway:access / PKCE S256")
             print("No Client ID or secret to copy. Choose Client ID Metadata Document.")
             print("Issuer", origin, "\nAuthorization URL", origin + "/authorize",
