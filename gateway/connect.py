@@ -1,5 +1,6 @@
 """Single-owner OAuth enrollment. Only digests go to the deployment tool."""
 import argparse
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -77,6 +78,14 @@ def register(home: Path, callback: str):
         redirectUri=callback))}
 
 
+async def check_owner(origin, device, agent, builtin):
+    import aiohttp
+    from .agent import identity
+    async with asyncio.timeout(12), aiohttp.ClientSession(
+            trust_env=False, cookie_jar=aiohttp.DummyCookieJar()) as client:
+        await identity(client, origin, device, agent, builtin)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["show", "approve", "revoke", "export"])
@@ -146,6 +155,13 @@ def main(argv=None):
         if input("Type REVOKE to invalidate grants and pending requests: ") != "REVOKE":
             sys.exit("Cancelled.")
         route, form = "/owner/revoke", {"action": "revoke"}
+    if (home / "deployment.json").is_file():
+        vault.check(home / "deployment.json")
+        plan = json.loads((home / "deployment.json").read_bytes())
+        if plan.get("mode") == CIMD_MODE:
+            if plan.get("protocol") != 1:
+                raise ValueError("Unsupported deployment")
+            asyncio.run(check_owner(origin, device, agent, cimd_rows(home)[device]["builtin"]))
     response = httpx.post(origin + route, headers={"Authorization": "Bearer " + agent},
                           data=form, trust_env=False, follow_redirects=False, timeout=10)
     response.raise_for_status()

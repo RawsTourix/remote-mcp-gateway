@@ -24,10 +24,23 @@ LINK = {"starting", "connecting", "authenticated", "ready", "degraded", "offline
         "websocket", "quota", "identity_failed", "status_failed"}
 COUNTERS = {"attempt", "delay_ms", "outage_ms", "duration_ms", "code", "count", "exit_code",
             "bytes", "job_ms", "protocol"}
-CATEGORIES = {"job_start":"process.start", "job_stop":"process.stop", "job_input":"process.input",
+CATEGORIES = {"list_directories":"directory.list", "create_directory":"directory.create",
+              "job_start":"process.start", "job_stop":"process.stop", "job_input":"process.input",
               "job_output":"process.output", "list_files":"directory.list", "read_text":"file.read",
               "create_text":"file.create", "edit_text":"file.edit", "file_info":"file.info",
               "search_start":"search.start", "search_next":"search.page", "search_stop":"search.stop"}
+
+
+ADVICE = {
+    "dns": "Check DNS and network connectivity.",
+    "tls": "Check the clock and certificate chain.",
+    "auth_refused": "Verify pairing and revocation before restarting.",
+    "identity_failed": "Check Worker version, origin and registration. No credential sent.",
+    "degraded": "Check the configured server and route.",
+    "quota": "Check Cloudflare usage and rate limits.",
+    "websocket": "Check connectivity and Worker availability.",
+    "timeout": "Inspect local state before retrying a call.",
+}
 
 
 class PrivateLog(RotatingFileHandler):
@@ -59,6 +72,7 @@ class Events:
         self.debug, self.full = debug or full, full
         self.keys = tuple(x for x in keys if x)
         self.counts = Counter()
+        self.suppressed = {}
         self.log = logging.Logger("gateway")
         self.log.propagate = False
         self.file = PrivateLog(home / "events.jsonl", maxBytes=2 << 20, backupCount=4, delay=True)
@@ -89,13 +103,20 @@ class Events:
             n = self.counts[event]
             if event in {"offline","status_failed","dns","websocket","timeout","tls","quota"}:
                 if n > 3 and n % 10:
+                    self.suppressed[event] = n
                     return
+                self.suppressed.pop(event, None)
                 numbers["count"] = n
+        if event in {"stopped", "recovered"}:
+            for kind, count in self.suppressed.items():
+                self.emit("repeat_summary", category=kind, count=count)
+            self.suppressed.clear()
+            self.counts.clear()
         level = logging.WARNING if event in {
             "offline","auth_refused","identity_failed","degraded","denied","user_denied","failed",
             "dns","tls","quota","timeout","websocket","status_failed","tool_error"} else logging.INFO
         fields = dict(time=datetime.now(timezone.utc).isoformat(), level=logging.getLevelName(level),
-                      component="agent" if event in LINK else "mcp", event=event)
+                      component="agent" if event in LINK and not call else "mcp", event=event)
         for k,v in dict(tool=tool, category=category, call=call, job=job, state=state).items():
             if v and re.fullmatch(r"[\w./-]{1,128}", v, re.ASCII):
                 fields[k] = self.hide(v)
@@ -104,9 +125,9 @@ class Events:
         line = json.dumps(fields, separators=(",", ":"))
         with suppress(OSError, ValueError):
             self.log.handle(self.log.makeRecord("gateway", level, "", 0, line, (), None))
-        with suppress(OSError):
+        with suppress(OSError, ValueError):
             print(time.strftime("%Y-%m-%d %H:%M:%S"), fields["level"], fields["component"], event,
-                  *[f"{k}={v}" for k,v in list(fields.items())[4:]], flush=True)
+                  *[f"{k}={v}" for k,v in list(fields.items())[4:]], ADVICE.get(event, ""), flush=True)
 
     @contextmanager
     def active(self):
@@ -124,6 +145,14 @@ class Events:
 def emit(event, **fields):
     if sink := current.get():
         sink.emit(event, **fields)
+
+
+pending = ContextVar("pending", default=None)
+
+
+def approved():
+    if info := pending.get():
+        emit("approved", **info)
 
 
 class Denied(ValueError):
@@ -158,7 +187,11 @@ async def dispatch(manager, method, params, invoke):
         sink.emit("ask" if (rule if isinstance(rule, str) else rule["action"]) == "ask"
                   else "allowed", **info)
         sink.inspect(call, "arguments", params.get("arguments", {}))
-        result = await invoke()
+        context = pending.set(info)
+        try:
+            result = await invoke()
+        finally:
+            pending.reset(context)
         status = "tool_error" if result.get("isError") else "returned"
         info["state"] = "unknown"
         data = result.get("structuredContent")
@@ -168,6 +201,9 @@ async def dispatch(manager, method, params, invoke):
             handle = data.get("job") or params.get("arguments", {}).get("job")
             if isinstance(handle, str):
                 info["job"] = hashlib.sha256(handle.encode("utf8","replace")).hexdigest()[:10]
+        if sink.debug:
+            with suppress(TypeError, ValueError, RecursionError):
+                info["bytes"] = len(json.dumps(result, ensure_ascii=False).encode())
         sink.inspect(call, "result", result)
         return result
     except Denied:

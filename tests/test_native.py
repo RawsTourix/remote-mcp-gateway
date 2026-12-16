@@ -14,7 +14,7 @@ from native.server import Searches
 
 SCRIPT = Path(__file__).resolve().parents[1] / "native/server.py"
 NAMES = (
-    "list_files file_info read_text create_text edit_text search_start search_next "
+    "list_files list_directories create_directory file_info read_text create_text edit_text search_start search_next "
     "search_stop status job_start job_input job_output job_stop"
 ).split()
 
@@ -133,6 +133,7 @@ class Integration(unittest.IsolatedAsyncioTestCase):
             await self.launch(),
             {
                 "list_files",
+                "list_directories",
                 "read_text",
                 "file_info",
                 "status",
@@ -145,6 +146,8 @@ class Integration(unittest.IsolatedAsyncioTestCase):
 
     async def test_stdio(self):
         self.assertEqual(await self.launch("--write", "--jobs"), set(NAMES))
+        await self.call("create_directory", name="notes")
+        self.assertEqual((await self.call("list_directories"))["directories"], ["notes"])
         created = await self.call("create_text", name="demo.txt", text="hello")
         await self.call(
             "edit_text",
@@ -179,6 +182,8 @@ class Integration(unittest.IsolatedAsyncioTestCase):
         handle = (await self.call("job_start", profile="json"))["job"]
         self.assertEqual((await self.call("job_stop", job=handle))["state"], "cancelled")
         for tool, args in (
+            ("create_directory", {"name":"../out"}),
+            ("create_directory", {"name":"notes"}),
             ("job_start", {"profile": "shell"}),
             ("job_input", {"job": "1", "data": "x"}),
             ("job_stop", job),

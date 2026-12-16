@@ -95,6 +95,28 @@ class Workspace:
                     names.append(row.name)
         return sorted(names)
 
+    def directories(self):
+        """Only direct, private children. Never resolve links or return absolute paths."""
+        result = []
+        with os.scandir(self.fd if self.fd is not None else self._path(".")) as rows:
+            for index, row in enumerate(rows):
+                if index >= MAX_FILES:
+                    raise ValueError("workspace full")
+                if not valid(row.name + ".txt"):
+                    continue
+                info = row.stat(follow_symlinks=False)
+                if (stat.S_ISDIR(info.st_mode) and not reparse(info) and
+                        (os.name != "posix" or info.st_uid == os.getuid() and not info.st_mode & 0o077)):
+                    result.append(row.name)
+        return sorted(result)
+
+    def mkdir(self, name):
+        if not self.writable or not valid(name + ".txt"):
+            raise ValueError
+        self.names()
+        os.mkdir(self._path(name), mode=0o700, dir_fd=self.fd)
+        return {"created": True}
+
     def read(self, name):
         before = self.info(name)
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)

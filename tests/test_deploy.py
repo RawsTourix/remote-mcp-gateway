@@ -143,6 +143,38 @@ class Deployment(unittest.TestCase):
             self.apply("no")
         self.assertTrue(all(c.args[0] == "GET" for c in self.api.call_args_list))
 
+    def test_fresh_browser_resume_and_account_isolation(self):
+        cloud_home = self.folder / ".remote-mcp-cloudflare-iv"
+        def first(*args, data=b""):
+            if args[0] == "login":
+                self.assertEqual(args[1:], ("--scopes", "account:read", "user:read", "workers_scripts:write"))
+                vault.store(cloud_home / "cloudflare.bin", b"synthetic")
+                return b""
+            return tool(*args, data=data)
+        self.invoke.side_effect = first
+        args = ["setup", "--home", str(self.home)]
+        with patch.object(deploy.Path, "home", return_value=self.folder), patch.object(
+                deploy, "wrangler", return_value=self.invoke), patch.object(
+                deploy, "verify"), patch.object(cli, "main", return_value=0), patch(
+                "builtins.input", side_effect=["cancel", "CREATE"]), contextlib.redirect_stderr(StringIO()):
+            self.assertEqual(deploy.main(args), 1)
+            saved = (self.home / "agent.bin").read_bytes()
+            self.assertEqual(deploy.main(args + ["--account", "b"*32]), 1)
+            self.assertEqual(deploy.main(args), 0)
+            self.assertEqual(saved, (self.home / "agent.bin").read_bytes())
+            self.assertEqual(sum(c.args[0]=="login" for c in self.invoke.call_args_list), 1)
+            self.assertEqual(sum(c.args[0]=="POST" for c in self.api.call_args_list), 1)
+
+    def test_custom_origin(self):
+        self.args.origin = "https://gateway.example.org"
+        self.args.name = "private-mcp"
+        self.args.cimd, self.args.callback = True, None
+        self.prepare()
+        self.assertEqual(cli.read_config(self.home)["origin"], self.args.origin)
+        with patch.object(deploy, "verify") as verify:
+            self.apply()
+            verify.assert_called_once_with(cli.read_config(self.home), cimd=True)
+
     def test_new_account_and_bootstrap_integrity(self):
         missing = httpx.Response(404, json={"errors":[{"code":10007}]})
         self.api.side_effect = [missing, httpx.Response(200, json={

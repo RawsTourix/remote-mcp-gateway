@@ -113,6 +113,11 @@ def build(workspace, jobs_enabled=False):
         return {"files": workspace.names()}
 
     @tool
+    async def list_directories() -> dict[str, Any]:
+        """List eligible immediate subdirectories. No traversal or file access."""
+        return {"directories": workspace.directories()}
+
+    @tool
     async def file_info(name: str) -> dict[str, Any]:
         """Get the byte length of an eligible file."""
         return {"bytes": workspace.info(name).st_size}
@@ -123,6 +128,11 @@ def build(workspace, jobs_enabled=False):
         return workspace.read(name)
 
     if workspace.writable:
+
+        @tool
+        async def create_directory(name: str) -> dict[str, Any]:
+            """Create one new direct child directory. Never replace an existing entry."""
+            return workspace.mkdir(name)
 
         @tool
         async def create_text(name: str, text: str) -> dict[str, Any]:

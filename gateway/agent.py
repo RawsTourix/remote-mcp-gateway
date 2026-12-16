@@ -69,6 +69,9 @@ async def identity(client, origin, device, token, builtin, tls=None):
     expected = hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
     async with client.get(f"{origin}/v1/{device}/identity", ssl=tls or True,
                           allow_redirects=False, headers={"X-Gateway-Challenge": nonce}) as res:
+        if res.status == 429 or res.status >= 500:
+            emit("quota" if res.status == 429 else "degraded", code=res.status)
+            raise aiohttp.ClientConnectionError("Identity service unavailable")
         if res.status != 200 or not secrets.compare_digest(
                 await res.content.readexactly(64), expected.encode()):
             raise PermissionError("Unverified relay")
@@ -82,7 +85,11 @@ async def probe(client, origin, device, token, nonce, tls=None):
         if res.status != 200:
             emit("degraded", code=res.status)
             raise aiohttp.ClientConnectionError("Echo unavailable")
-        raw = await res.content.read(1025)
+        raw = bytearray()
+        async for chunk in res.content.iter_chunked(1024):
+            raw.extend(chunk)
+            if len(raw) > 1024:
+                break
         if len(raw) > 1024 or json.loads(raw).get("result") != {"text": nonce}:
             raise RuntimeError("Echo verification failed")
 
@@ -305,6 +312,8 @@ async def run(
                     try:
                         if ready:
                             await probe(client, origin, device, agent_token, nonce, tls)
+                            if stop_event.is_set() or task.done() or ws.closed:
+                                raise aiohttp.ClientConnectionError("Probe interrupted")
                             ready()
                             emit("ready")
                         if outage is not None:
@@ -341,7 +350,7 @@ async def run(
             if asyncio.get_running_loop().time() - started > 60:
                 delay = 1
             if not stop_event.is_set():
-                outage = outage or started
+                outage = outage or (clock() if not attempt else started)
                 pause = random.uniform(delay / 2, delay)
                 emit("backoff", attempt=attempt+1, delay_ms=int(pause*1000),
                      outage_ms=int((clock()-outage)*1000))

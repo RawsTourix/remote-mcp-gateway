@@ -283,8 +283,13 @@ def prepare(home, args, folder, invoke):
     name = getattr(args, "name", None) or "gateway-" + secrets.token_hex(12)
     if not re.fullmatch(NAME, name):
         raise Failure("Choose a lowercase DNS label for the new Worker.")
-    account, origin, _ = cloud(invoke, args.account, name)
+    account, provider_origin, _ = cloud(invoke, args.account, name)
+    origin = getattr(args, "origin", None) or provider_origin
     cli.validate(origin, args.device)
+    if origin != provider_origin and (not origin.startswith("https://") or
+            origin != origin.lower() or origin.endswith(".workers.dev") or ":" in origin[8:] or
+            not all(re.fullmatch(LABEL, label) for label in origin[8:].split("."))):
+        raise Failure("Use an exact lowercase custom HTTPS origin without a port or path.")
     build_hash = build(folder, invoke, account, name)
     print(f"Proposed MCP URL {origin}/v1/{args.device}/mcp")
     cimd = getattr(args, "cimd", False)
@@ -309,6 +314,8 @@ def prepare(home, args, folder, invoke):
         (home / "registration.json").replace(home / "devices.json")
         plan = dict(name=name, account=account, build=build_hash,
                     registration=hashlib.sha256(data).hexdigest())
+        if origin != provider_origin:
+            plan.update(provider_origin=provider_origin, custom_origin=origin)
         if cimd:
             plan.update(mode=connect.CIMD_MODE, protocol=1)
         vault.create(home / "deployment.json", json.dumps(plan).encode())
@@ -373,21 +380,32 @@ def apply(home, folder, invoke):
         if rows != expected:
             raise Failure("Registration mismatch.")
         account, origin, reserve = cloud(invoke, plan["account"], name)
-        if (account != plan["account"] or origin != config["origin"] or
+        if (account != plan["account"] or origin != plan.get("provider_origin", config["origin"]) or
+                config["origin"] != plan.get("custom_origin", origin) or
                 set(rows) != {config["device"]} or
                 plan["registration"] != hashlib.sha256(data).hexdigest() or
                 plan["build"] != build(folder, invoke, account, name)):
             raise Failure("Plan changed. Prepare again in a new directory.")
-        print("Create a public Worker and Durable Objects at", origin)
+        print("Create a public Worker and two SQLite Durable Object classes at", origin)
+        print("Account quotas apply. No change of plan. Existing Workers are preserved.")
+        if "custom_origin" in plan:
+            print("OAuth origin:", config["origin"], "You must attach this domain in Cloudflare.")
         if not (sys.stdin.isatty() and sys.stdout.isatty()) or input("Type CREATE to publish: ") != "CREATE":
             raise Failure("Cancelled before deployment.")
         if (home / "deployment.started").exists():
             raise Failure("Deployment already attempted. Check Cloudflare, then use deploy verify.")
         vault.create(home / "deployment.started", b"")
         print("Beginning deployment. Check the dashboard if interrupted.", flush=True)
-        reserve()
-        invoke("deploy")
-        invoke("secret", "bulk", data=json.dumps({"DEVICES": data.decode()}).encode())
+        try:
+            reserve()
+            invoke("deploy")
+            invoke("secret", "bulk", data=json.dumps({"DEVICES": data.decode()}).encode())
+        except Exception as error:
+            stage = str(error) if isinstance(error, Failure) else "Cloud request interrupted."
+            raise Failure(stage + " Check the new Worker in Cloudflare. Rerun setup for read-only "
+                          "verification or use --home with a fresh directory for a new Worker.") from None
+    if "custom_origin" in plan:
+        input("Attach your domain to the new Worker in Cloudflare, then press Enter to verify: ")
     if cimd:
         verify(config, cimd=True)
         print("Add the MCP URL in ChatGPT with OAuth and CIMD. No client secret required.")
@@ -405,6 +423,12 @@ def login(invoke, profile):
     print("Wrangler login completed.")
 
 
+def start_agent(args):
+    flags = ["--debug-full"] if args.debug_full else ["--debug"] if args.debug else []
+    print("Keep this window open. Profile:", ascii(str(args.home)), flush=True)
+    return cli.main(["--home", str(args.home), "run", *flags])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True, dest="action")
@@ -416,6 +440,7 @@ def main(argv=None):
                              (".remote-mcp-genesis-iv" if action == "setup" else ".remote-mcp-gateway"))
         if action in ("prepare", "setup"):
             command.add_argument("--account")
+            command.add_argument("--origin", help="custom HTTPS origin you will map to this Worker")
             command.add_argument("--name", help="new workers.dev name")
             command.add_argument("--device", required=action == "prepare")
             if action == "prepare":
@@ -448,6 +473,7 @@ def main(argv=None):
                 plan = json.loads(path.read_bytes())
                 config = cli.read_config(args.home)
                 if (plan.get("protocol") != 1 or plan.get("mode") != connect.CIMD_MODE or
+                        (args.origin and args.origin != config["origin"]) or
                         (args.account and args.account != plan["account"]) or
                         (args.name and args.name != plan["name"]) or
                         (args.device and args.device != config["device"]) or
@@ -456,8 +482,7 @@ def main(argv=None):
                 if (args.home / "deployment.started").exists():
                     print("Checking existing deployment. No cloud writes.", flush=True)
                     verify(config, cimd=True)
-                    return cli.main(["--home", str(args.home), "run"] + (
-                        ["--debug-full"] if args.debug_full else ["--debug"] if args.debug else []))
+                    return start_agent(args)
                 resume = True
             else:
                 args.device = args.device or "home-pc"
@@ -507,16 +532,14 @@ def main(argv=None):
             else:
                 apply(args.home, folder, invoke)
         if args.action == "setup":
-            print("Keep this window open. In another private terminal, use connect approve "
-                  "with this same profile when ChatGPT asks for consent.", flush=True)
-            print("Profile:", args.home, flush=True)
-            return cli.main(["--home", str(args.home), "run"] + (
-                        ["--debug-full"] if args.debug_full else ["--debug"] if args.debug else []))
+            return start_agent(args)
         return 0
     except KeyboardInterrupt:
         return 130
     except Failure as error:
         print(str(error), file=sys.stderr)
+    except httpx.HTTPError:
+        print("Cloudflare network failure. Check DNS, TLS and the dashboard before retrying.", file=sys.stderr)
     except Exception as error:
         print("Setup failed.", type(error).__name__, "See docs/deploy.md.", file=sys.stderr)
     return 1

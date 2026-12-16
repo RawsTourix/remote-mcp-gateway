@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def exercise(root, wheels):
     for path in ("tools/install.py", "tools/audit_lock.py", "tools/launch.py",
-                 "tests/upstream_fixture.py", "requirements.txt", "gateway.cmd", "install.cmd"):
+                 "tests/upstream_fixture.py", "requirements.txt", "gateway.cmd", "install.cmd", "setup.cmd"):
         (root / path).parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / path, root / path)
     shutil.copytree(ROOT / "gateway", root / "gateway")
@@ -43,6 +43,10 @@ def exercise(root, wheels):
     run(install, "--offline", success=False, expect="requires")
     offline(expect="Ready.")
     run(launch, "--help", expect="usage:")
+    if os.name == "nt":
+        # Cached setup reaches the wizard parser without a provider login.
+        run([os.environ["COMSPEC"], "/d", "/c", "setup.cmd"], "--help", expect="--debug-full")
+        run(launch, "connect", "--help", expect="approve")
     run(launch, "-m", "unittest", success=False, expect="Expected gateway")
     offline(expect="Already installed")
     # Interrupt after moving the previous installation and starting the new one.

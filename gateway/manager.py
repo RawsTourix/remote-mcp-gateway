@@ -342,6 +342,8 @@ class Manager:
                     and await self.approve(alias, name, copy.deepcopy(args)) is not True
                 ):
                     raise events.Denied("denied")
+                if action == "ask":
+                    events.approved()
                 return await self._invoke(server, "tools", name, args, progress)
             if method == "resources/read" and not params.keys() - {"uri", "_meta"}:
                 for alias, server in self.servers.items():

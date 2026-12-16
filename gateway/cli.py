@@ -223,12 +223,14 @@ async def serve(home, debug=False, full=False):
         if not acquired:
             raise RuntimeError("already running")
         connected = home / "connected"
+        verified = home / "route.ready"
 
         def on_connection(online):
             if online:
                 connected.touch(mode=0o600)
             else:
                 connected.unlink(missing_ok=True)
+                verified.unlink(missing_ok=True)
 
         on_connection(False)
         marker = home / "stop"
@@ -265,13 +267,17 @@ async def serve(home, debug=False, full=False):
             stop.set()
 
         options = {}
-        if (home / "deployment.started").exists():
+        if (home / "deployment.json").exists():
+            vault.check(home / "deployment.json")
             from .connect import cimd_rows, CIMD_MODE
             plan = json.loads((home / "deployment.json").read_bytes())
-            if plan.get("mode") == CIMD_MODE and plan.get("protocol") == 1:
+            if plan.get("mode") == CIMD_MODE:
+                if plan.get("protocol") != 1 or not (home / "deployment.started").is_file():
+                    raise operator.Guidance("Complete Genesis IV setup before starting this profile.")
                 builtin = cimd_rows(home)[config["device"]]["builtin"]
 
                 def ready():
+                    verified.touch(mode=0o600)
                     print("Remote MCP Gateway\nCloudflare Worker: Verified\nLocal agent: Ready")
                     print("Connection: Established (synthetic MCP echo passed)")
                     settings(config)
@@ -393,7 +399,10 @@ def main(argv=None):
         elif args.command == "panel":
             panel(home)
         elif args.command == "status":
-            print("Process:", status(home))
+            state = status(home)
+            print("Process:", state)
+            if state == "running, relay connected":
+                print("MCP route:", "echo verified" if (home / "route.ready").exists() else "unverified")
             config = read_config(home)
             if "name" in config:
                 print("Device:", config["name"])
